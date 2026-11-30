@@ -13,3 +13,5 @@
     job: /usr/local/bin/backup_vm.sh
     minute: "30"
     hour: "0"
+    # Disabled: backing up straight to the NAS broke guest disk writes on Nov 9 and Nov 29.
+    disabled: true
