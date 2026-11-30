@@ -3,7 +3,7 @@
   ansible.builtin.git:
     repo: "{{ git_repo_home_automation }}"
     dest: "{{ destination }}"
-    version: main
+    version: refactor
     single_branch: true
     depth: 1
     force: true

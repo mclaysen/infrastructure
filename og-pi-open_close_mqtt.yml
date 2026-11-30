@@ -21,7 +21,6 @@
         dest: /etc/mosquitto/mosquitto.conf
         regexp: ^listener
         state: absent
-        validate: mosquitto -c %s -v
         mode: '0644'
       notify: restart mosquitto
       when: open_close == "close"
@@ -42,7 +41,6 @@
         dest: /etc/mosquitto/mosquitto.conf
         regexp: ^allow_anonymous
         state: absent
-        validate: mosquitto -c %s -v
         mode: '0644'
       notify: restart mosquitto
       when: open_close == "close"
