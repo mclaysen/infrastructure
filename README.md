@@ -93,6 +93,9 @@ Deploy with Ansible and ensure Prometheus and the SNMP exporter are recreated
 to pick up replaced bind-mounted configuration files; the current playbook
 does not recreate them automatically when these files change.
 
+For a proposed UniFi flow logging setup, see
+[UniFi IPFIX with GoFlow2 and Loki](container-manager/UNIFI-IPFIX.md).
+
 ### NVIDIA maintenance
 
 Routine container-manager runs exclude kernel, DKMS, CUDA, and NVIDIA packages.
@@ -248,4 +251,4 @@ ansible-vault edit ./group_vars/tunnel_hosts/vault.yml --vault-password-file ./.
 - Add host-level alerts for bridge and NIC degradation, especially drops/errors on `enp4s0`, `br0`, and VM tap interfaces.
 - Add lightweight Layer 2 visibility for broadcast and ARP spikes so misbehaving devices can be identified faster.
 - Ensure Docker waits for the home videos NFS mount before restoring Jellyfin after host reboot, so the container does not start against an empty bind mount.
-- Set up Firewalld on the container manager host, including the Python bindings needed for Ansible-managed firewall rules.
+- Set up Firewalld on the container manager host, including the Python bindings needed for Ansible-managed firewall rules. The host currently has no firewall, so all published ports are open to the LAN. Include restricting GoFlow2's IPFIX port (UDP 2055) to the UniFi gateway; Docker-published ports bypass ordinary firewalld rules, so this needs Docker-aware rules such as the `DOCKER-USER` chain.
