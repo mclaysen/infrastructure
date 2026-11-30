@@ -306,6 +306,7 @@
         mode: '0644'
         owner: "{{ username }}"
         group: "{{ username }}"
+      notify: Recreate Alloy
 
     - name: Place Loki configuration
       ansible.builtin.template:
@@ -314,6 +315,7 @@
         mode: '0644'
         owner: "{{ username }}"
         group: "{{ username }}"
+      notify: Recreate Loki
 
     - name: Place Blackbox Exporter configuration
       ansible.builtin.template:
@@ -377,7 +379,6 @@
         - "{{ immich_db_data_location }}"
         - "{{ immich_db_data_location }}/base"
       register: immich_data_directories
-      when: immich_stack_enabled | default(false) | bool
 
     - name: Require existing Immich library and PostgreSQL data
       ansible.builtin.assert:
@@ -390,20 +391,17 @@
       loop: "{{ immich_data_directories.results }}"
       loop_control:
         label: "{{ item.item }}"
-      when: immich_stack_enabled | default(false) | bool
 
     - name: Inspect existing Immich model cache
       community.docker.docker_volume_info:
         name: immich_model-cache
       register: immich_model_cache
-      when: immich_stack_enabled | default(false) | bool
 
     - name: Require existing Immich model cache
       ansible.builtin.assert:
         that:
           - immich_model_cache.exists
         fail_msg: immich_model-cache is missing. Verify the existing Immich volumes before deploying.
-      when: immich_stack_enabled | default(false) | bool
 
     - name: Inspect Immich external photo mount
       ansible.builtin.command:
@@ -420,7 +418,6 @@
       failed_when: false
       check_mode: false
       when:
-        - immich_stack_enabled | default(false) | bool
         - immich_external_photos_mount_point is defined
         - immich_external_photos_container_path is defined
 
@@ -436,7 +433,6 @@
           {{ immich_external_photos_nfs_share }} as NFS. Verify the external
           library mount before deploying Immich.
       when:
-        - immich_stack_enabled | default(false) | bool
         - immich_external_photos_mount_point is defined
         - immich_external_photos_container_path is defined
 
@@ -445,4 +441,3 @@
         project_src: /opt/compose/immich
         remove_orphans: true
         project_name: immich
-      when: immich_stack_enabled | default(false) | bool

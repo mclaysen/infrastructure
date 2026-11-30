@@ -35,3 +35,19 @@
     services: [snmp_exporter]
     dependencies: false
     recreate: always
+
+- name: Recreate Loki
+  community.docker.docker_compose_v2:
+    project_src: /opt/compose/monitoring
+    project_name: monitoring
+    services: [loki]
+    dependencies: false
+    recreate: always
+
+- name: Recreate Alloy
+  community.docker.docker_compose_v2:
+    project_src: /opt/compose/monitoring
+    project_name: monitoring
+    services: [alloy]
+    dependencies: false
+    recreate: always

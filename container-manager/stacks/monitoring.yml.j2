@@ -126,6 +126,12 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        compress: "true"
     networks:
       - monitoring-network
   dozzle-agent:
