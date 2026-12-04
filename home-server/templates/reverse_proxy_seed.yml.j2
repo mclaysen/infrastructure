@@ -6,3 +6,6 @@ users:
     ssh_authorized_keys:
       - {{ proxy_ssh_pub_key }}
     sudo: ALL=(ALL) NOPASSWD:ALL
+package_update: true
+packages:
+  - qemu-guest-agent

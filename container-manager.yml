@@ -14,7 +14,16 @@
           name:
             - restic
             - python3-pip
+            - qemu-guest-agent
           state: present
+        tags:
+          - packages
+
+      # Enabled so the agent comes back after a reboot; it only runs once the VM has the virtio channel.
+      - name: Enable QEMU guest agent
+        ansible.builtin.service:
+          name: qemu-guest-agent
+          enabled: true
         tags:
           - packages
 

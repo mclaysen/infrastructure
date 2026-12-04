@@ -25,9 +25,10 @@ led to it.
 
 ## Do first
 
-- [ ] **Check the container-manager filesystem.** With the VM stopped and
+- [x] **Check the container-manager filesystem.** With the VM stopped and
   booted from rescue media, run `xfs_repair -n` on `vda4` (read-only), then
   repair if it reports problems. Do this in a planned downtime.
+  **Done Dec 3: `xfs_repair -n` on `vda4` was clean (exit code 0), no repair needed.**
 - [ ] **Look at the NAS.** The host logged NFS stalls (hung tasks) at about
   00:48 on Nov 7 and 00:44 on Nov 9. Check TrueNAS for pool scrubs, snapshot or
   replication tasks, cloud sync jobs, and disk or network errors around 00:30 to
@@ -40,12 +41,31 @@ led to it.
 
 Goal: a NAS stall or slow write must never reach the guest's disk.
 
-- [ ] **Confirm `virtnbdbackup` is available** for AlmaLinux 10 (libvirt 12.5.0,
-  QEMU 10.1.0). If it is not, use `virsh backup-begin` in pull mode with an
-  NBD export, or decide on another tool.
+- [ ] **Install [`virtnbdbackup`](https://github.com/abbbi/virtnbdbackup) from
+  the upstream `rhel10` RPM** with Ansible, pinned to a release (v2.55 is the
+  latest at the time of writing; it is not on PyPI). The wrapper script calls its
+  CLI (`virtnbdbackup`, `virtnbdrestore`).
+  - Upstream builds the RPM on AlmaLinux 10 with its dependencies declared
+    (`python3-libvirt`, `python3-libnbd`, `python3-lxml`, `python3-tqdm`,
+    `python3-lz4`, `python3-paramiko`, `python3-colorlog`, `qemu-img`, `nbdkit`
+    packages and others), so `dnf` resolves them and the tool runs on the system
+    Python with the libvirt and libnbd bindings. Some dependencies may need EPEL.
+  - Download the RPM with `get_url` and a pinned sha256 checksum, then install it
+    with `dnf`. The RPM is unsigned and not in a repo, so bump the version
+    variable and checksum to upgrade.
+  - Confirm it works on AlmaLinux 10 (libvirt 12.5.0, QEMU 10.1.0). Fallback is a
+    venv with `--system-site-packages` and `pip install` from the release
+    tarball (never `pip install nbd`, which is a different project), then
+    `virsh backup-begin` in pull mode with an NBD export.
+  - Incremental backups need qcow2 **v3** disks. The domain templates use
+    qcow2, but check `qemu-img info` on each disk (`compat: 1.1`) and convert
+    with `qemu-img convert -O qcow2 -o compat=1.1` if any is v2.
 - [ ] **Use pull mode with checkpoints.** A full backup once a week plus nightly
-  incrementals. The container-manager disk is about 463 GB, so only the first
-  full backup is large; incrementals are small.
+  incrementals (`-l full` into a new weekly directory, `-l auto` or incremental
+  into the same one), with `--quiesce` once the guest agent is confirmed working.
+  The container-manager disk is about 463 GB, so only the full backup is large;
+  incrementals are small. Check how a new full chain interacts with the existing
+  libvirt checkpoints.
 - [ ] **Write backups to local scratch first** and copy to the NAS afterwards, so
   a stalled NFS mount cannot block the VM. Check free space before starting and
   abort if there is not enough. The host root has about 98 GB free, and the
@@ -60,10 +80,185 @@ Goal: a NAS stall or slow write must never reach the guest's disk.
 - [ ] **Retention by chain.** Keep a full backup with its incrementals together,
   and delete a whole chain only after the next full backup is verified. Retention
   is currently 5 days.
-- [ ] **Move the work out of the shell template** into a tested script, deployed
-  by [setup_vm_backup.yml](tasks/setup_vm_backup.yml).
+- [ ] **Move the work out of the shell template** into a tested Python script,
+  deployed by [setup_vm_backup.yml](tasks/setup_vm_backup.yml).
+  It writes metrics for each run (see Monitoring and alerting).
 - [ ] **Alert on failure** (not only logs), and on a backup that has not
-  succeeded within the expected window.
+  succeeded within the expected window. See Monitoring and alerting.
+
+### container-manager specifics
+
+It is the largest VM (450 GB virtual disk at
+`/var/lib/libvirt/images-bulk/container-manager.qcow2`, PCI passthrough device
+attached) and the one that failed most often.
+
+- [ ] **Guest agent rollout.** The three domain templates now have the
+  `org.qemu.guest_agent.0` virtio channel; `container-manager.yml` and
+  `proxy-playbook.yml` install `qemu-guest-agent`, and the container-manager and
+  proxy cloud-init seeds include it for rebuilds. Home Assistant OS should ship
+  the agent, so it only needs the channel. A running VM only picks up the channel
+  after a full `virsh shutdown` and start; a reboot from inside the guest keeps
+  the same QEMU process and does not. Each VM's tagged play in the home-server
+  playbook rewrites the seed ISO (attached as a CD-ROM), redefines the VM and
+  starts it if it is stopped, so shut the VM down first and let the playbook
+  start it. Cloud-init does not rerun on existing VMs (the `instance-id` is
+  unchanged). Never leave a guest frozen; the wrapper must always thaw on
+  failure. Run the commands as follows. On the Mac, from the repo root:
+
+  `ansible-playbook home-server-playbook.yml --limit home_server --tags <tag> --vault-password-file ./.vault_pass`
+
+  with `<tag>` `reverse_proxy_vm`, `container_manager_vm` or `home_assistant_vm`.
+  On the home server (`ssh -i ~/.ssh/home-server ansible@192.168.86.198`), use
+  `sudo virsh ...`. VM names: `proxy-prod`, `container-manager-prod`,
+  `home-assistant-prod`. Do the VMs in this order, finishing and validating each
+  before the next:
+
+  1. [x] **proxy-prod**
+     - [x] Install the agent in the guest:
+       `ansible-playbook proxy-playbook.yml --vault-password-file ./.vault_pass`.
+     - [x] `sudo virsh shutdown proxy-prod`, then wait until
+       `sudo virsh domstate proxy-prod` says `shut off`.
+     - [x] Run the home-server playbook with `--tags reverse_proxy_vm`.
+     - [x] `sudo virsh dumpxml proxy-prod | grep -A3 channel` shows the channel.
+     - [x] `systemctl status qemu-guest-agent` is active in the guest.
+     - [x] `sudo virsh qemu-agent-command proxy-prod '{"execute":"guest-ping"}'`
+       works.
+     - [x] `sudo virsh domfsfreeze proxy-prod` then `sudo virsh domfsthaw
+       proxy-prod` work.
+  2. [x] **container-manager**: schedule downtime. The restart stops every stack
+     on it (monitoring, Proton Mail Bridge, Immich, Ghost and others).
+     - [x] Install and enable the agent in the guest:
+       `ansible-playbook container-manager.yml --tags packages --vault-password-file ./.vault_pass`.
+     - [x] `sudo virsh shutdown container-manager-prod` and allow plenty of time.
+       Only consider `virsh destroy` as a last resort, because a forced stop
+       risks more XFS damage.
+     - [x] With the VM shut off, run the `xfs_repair -n` check from "Do first"
+       (from rescue media, or read-only through `qemu-nbd`). The playbook starts
+       the VM, so do this before the next step.
+     - [x] Run the home-server playbook with `--tags container_manager_vm`, then
+       confirm the stacks come back.
+     - [x] `sudo virsh dumpxml container-manager-prod | grep -A3 channel` shows
+       the channel.
+     - [x] `systemctl status qemu-guest-agent` is active in the guest.
+     - [x] `sudo virsh qemu-agent-command container-manager-prod
+       '{"execute":"guest-ping"}'` works.
+     - [x] `sudo virsh domfsfreeze container-manager-prod` then `sudo virsh
+       domfsthaw container-manager-prod` work, and the containers recover.
+  3. [ ] **Home Assistant**
+     - [x] Take a Home Assistant backup first (done Dec 3, stored in 3 locations).
+     - [x] `sudo virsh shutdown home-assistant-prod` and wait much longer than you
+       think necessary (the Nov 29 graceful shutdown hung). Only force it as a
+       last resort, because it risks the recorder database.
+     - [x] Run the home-server playbook with `--tags home_assistant_vm`.
+     - [x] `sudo virsh dumpxml home-assistant-prod | grep -A3 channel` shows the
+       channel.
+     - [x] `guest-ping` works. If it does not, the agent is missing or disabled in
+       HAOS; fix that rather than the template.
+     - [x] `sudo virsh domfsfreeze home-assistant-prod` then `sudo virsh
+       domfsthaw home-assistant-prod` work, and the recorder keeps writing.
+       HAOS runs an fsfreeze hook that asks Home Assistant Core to pause first.
+       It refuses with `system is not running - startup` until Core has finished
+       booting (seen Dec 4, right after the VM started), so wait until the UI
+       loads before retrying. The backup wrapper must treat a failed freeze
+       explicitly and never leave the guest frozen.
+     - [ ] Retry `sudo virsh shutdown home-assistant-prod` once the agent works to
+       see whether it now completes (the "QEMU guest handling" item).
+- [ ] **Scratch directory** on local storage with enough free space for all the
+  data the guest changes during a backup (`--scratchdir`, default `/var/tmp`).
+  Check free space on `images-bulk` and on root; the plan's 98 GB figure is for
+  root. Size it from the guest's write rate times the full backup duration.
+- [ ] **Weekly directory per chain** on the NAS, for example
+  `container-manager/<ISO year>-W<week>`, with `-l auto`: the first run in an
+  empty directory is the full, later runs are incrementals. The full goes
+  straight to the NAS, because the disk is too big to stage locally.
+- [ ] **Watchdog in the wrapper.** While `virtnbdbackup` runs, watch scratch
+  usage, output growth and a hard timeout. On a limit, run
+  `virsh domjobabort container-manager`, stop the process, remove the scratch
+  files, and report failure. A process stuck on a hung NFS write may stay
+  unkillable until the NAS returns; aborting the job frees the guest.
+- [ ] **Test scratch exhaustion** on `proxy-prod` with a tiny scratch directory
+  while writing in the guest, and confirm the guest keeps writing. Upstream does
+  not document what happens when scratch fills, so do not assume it.
+- [ ] **Verify each chain** with `virtnbdrestore -i <dir> -o verify` (checksums)
+  and `-o dump` (metadata) before deleting the previous chain.
+- [ ] **NAS space for two chains** (current and previous), each a full plus
+  incrementals. `--compress` (lz4) reduces this at some CPU cost.
+
+## Monitoring and alerting
+
+Metrics go to Prometheus and alerts go through Alertmanager, all deployed by
+Ansible. Alertmanager sends every alert and resolved notice by email, through the
+existing Proton Mail Bridge container, and to Discord. Discord keeps working when
+the Bridge needs a re-login or is down. A self-hosted Healthchecks on the VPS
+watches a Watchdog heartbeat and notifies Discord if it stops. Grafana shows a
+summary dashboard.
+
+Independent of the backup rework, so it can ship first:
+
+- [ ] **Add Alertmanager** to the monitoring stack
+  ([monitoring.yml.j2](../container-manager/stacks/monitoring.yml.j2)) on
+  `monitoring-network` and the external `protonmail-network`, with a data volume
+  for silences. Start it after the `protonmail_bridge` stack.
+- [ ] **Alertmanager config template.** SMTP via `{{ email_domain }}:{{ email_port }}`
+  (`protonmail-bridge:25`), no TLS, authenticating as `email_user`. Put the
+  password in a separate secret file (`root:root`, `0600`) and use
+  `smtp_auth_password_file`. Group by `alertname` and `vm`, send resolved
+  notifications, repeat every 12h or so.
+- [ ] **Discord receiver.** Add a `discord_configs` receiver next to the email one
+  and send all alerts and resolved notices to both (`continue: true`). Keep the
+  webhook URL in a secret file (`root:root`, `0600`) and use the file option
+  supported by the pinned Alertmanager version. Use one Discord server with
+  `#alerts` and `#heartbeat` channels.
+- [ ] **Prometheus config.** Add `alerting`, `rule_files`, and scrape jobs for
+  Alertmanager and the hypervisor. Validate with `promtool check config` and
+  `promtool check rules` (and `amtool check-config`) in Ansible.
+- [ ] **Add Alertmanager as a Grafana datasource** so active alerts and silences
+  show next to the dashboards.
+- [ ] **Send a test alert** (`amtool alert add`) and confirm the email arrives.
+- [ ] **Self-host Healthchecks on the VPS.** One `healthchecks/healthchecks`
+  container with SQLite on a persistent volume, in a new
+  `docker-compose-healthchecks.yml` in `vps-tunnel` deployed by
+  [pangolin.yml](../vps-tunnel/tasks/pangolin.yml) like Dozzle and Loki. Pin the
+  image version in `group_vars/tunnel_hosts/vars.yml`.
+  - Config: `SITE_ROOT`, `ALLOWED_HOSTS`, `SECRET_KEY`, `DB=sqlite`,
+    `REGISTRATION_OPEN=False`, `DEBUG=False`. Keep `SECRET_KEY` and the Discord
+    webhook URL in vault-backed secret files (`root:root`, `0600`).
+  - Create the admin account once with `manage.py createsuperuser` (no email
+    needed).
+  - Notify Discord with a Webhook integration posting to the `#heartbeat`
+    webhook (for example `{"content": "$NAME is $STATUS"}`) on both down and up,
+    instead of the Discord OAuth integration. Confirm the body template and the
+    Discord webhook format. The VPS has no email path, so Discord is its only
+    notification channel.
+  - Create one check for the home heartbeat (about 5 min period, 10 min grace).
+    Keep its ping URL (`/ping/<uuid>`) in the vault.
+  - Publish it through Pangolin and Traefik with TLS. Restrict the public route
+    to `/ping/` and keep the dashboard private; the UUID is the secret. Check how
+    the VPS Traefik dynamic config publishes services first.
+  - Nothing watches the VPS itself. Consider an external check on it later.
+- [ ] **Watchdog heartbeat.** An always-firing `Watchdog` alert routed to a
+  `webhook_configs` receiver that pings the Healthchecks URL, so you hear about
+  Prometheus, Alertmanager, the Bridge or the container-manager VM being down.
+  Test by stopping Alertmanager and confirming the `#heartbeat` notice.
+- [ ] **Alert on the Proton Mail Bridge** container not running, using the
+  cAdvisor metrics already scraped.
+
+Needs the hypervisor to expose metrics:
+
+- [ ] **Install node_exporter on the home-server host** (role
+  `geerlingguy.node_exporter`, version already in `group_vars/home_server/vars.yml`)
+  with `--collector.textfile.directory`, and add a `hypervisor` scrape job. This
+  also provides the filesystem metrics for scratch and NAS space, and the NIC and
+  bridge metrics in the main README TODO.
+- [ ] **Backup metrics.** The script writes `vm_backup_*` metrics atomically
+  (temp file, then `mv`): last run and last success timestamps, status, duration
+  and bytes per VM, time since the last full, `vm_backup_running`, and pre-flight
+  failures by reason.
+- [ ] **Alert rules:** backup failed, no success in 30h, no full in 8 days, run
+  longer than expected, pre-flight skipped, metrics missing or hypervisor down,
+  scratch or NAS space low.
+- [ ] **"VM Backups" dashboard:** time since last success and status per VM,
+  chain age, duration, size, scratch space.
 
 ## Verify before re-enabling
 
