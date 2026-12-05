@@ -131,7 +131,34 @@ fileshare_group_name: fileshare_users
 fileshare_group_gid: 3004
 vm_backup_mount_point: /mnt/truenas_shares/vm
 vm_backup_nfs_share: 192.168.86.200:/mnt/philbert/application_backup/vm
-vm_backup_retention_days: 5
+
+#vm backup (virtnbdbackup, see home-server/VM-BACKUP-TODO.md)
+vm_backup_root: "{{ vm_backup_mount_point }}/virtnbdbackup"
+vm_backup_scratch_dir: /var/tmp/vm-backup-scratch
+vm_backup_state_dir: /var/lib/vm-backup
+vm_backup_log_dir: /var/log/vm-backup
+vm_backup_metrics_file: /var/lib/node_exporter/textfile/vm_backup.prom
+vm_backup_keep_chains: 2
+# Only proxy-prod has been tested. Tune and enable the others after their test runs.
+vm_backup_vms:
+  - name: "{{ reverse_proxy_vm_name }}"
+    enabled: true
+    max_runtime_hours: 1
+    scratch_limit_gib: 10
+    scratch_min_free_gib: 20
+    target_min_free_gib: 50
+  - name: "{{ home_assistant_vm_name }}"
+    enabled: false
+    max_runtime_hours: 2
+    scratch_limit_gib: 10
+    scratch_min_free_gib: 20
+    target_min_free_gib: 200
+  - name: "{{ container_manager_vm_name }}"
+    enabled: false
+    max_runtime_hours: 8
+    scratch_limit_gib: 40
+    scratch_min_free_gib: 20
+    target_min_free_gib: 600
 
 #syslog settings
 syslog_forwarder_target: 192.168.86.202

@@ -22,4 +22,14 @@ for FILE in $STAGED_FILES; do
     fi
 done
 
+# Run the VM backup script tests only when the script or its tests change
+if echo "$STAGED_FILES" | grep -qE '^home-server/(files/vm_backup\.py|tests/)'; then
+    echo "Running VM backup script tests..."
+    if ! TEST_OUTPUT=$(python3 -m unittest discover -s home-server/tests 2>&1); then
+        echo "$TEST_OUTPUT"
+        echo "❌ ERROR: VM backup script tests failed"
+        exit 1
+    fi
+fi
+
 exit 0

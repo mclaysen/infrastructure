@@ -6,10 +6,10 @@ led to it.
 
 ## What happened
 
-- The nightly cron job (`/usr/local/bin/backup_vm.sh`, created by
-  [setup_vm_backup.yml](tasks/setup_vm_backup.yml) from
-  [backup_vm.sh.j2](templates/backup_vm.sh.j2)) runs `virsh backup-begin` for
-  all three VMs at 00:30. It writes straight to the NAS over a hard NFS mount
+- The old nightly cron job (a shell script, since replaced by
+  [vm_backup.py](files/vm_backup.py), which
+  [setup_vm_backup.yml](tasks/setup_vm_backup.yml) deploys) ran
+  `virsh backup-begin` for all three VMs at 00:30. It writes straight to the NAS over a hard NFS mount
   (`/mnt/truenas_shares/vm`) and takes one to three hours.
 - When the NAS stalls, the backup fails and the guest's disk writes fail with
   it. On Nov 9 this stopped Home Assistant's recorder (`unable to open database
@@ -41,28 +41,30 @@ led to it.
 
 Goal: a NAS stall or slow write must never reach the guest's disk.
 
-- [ ] **Install [`virtnbdbackup`](https://github.com/abbbi/virtnbdbackup) from
-  the upstream `rhel10` RPM** with Ansible, pinned to a release (v2.55 is the
-  latest at the time of writing; it is not on PyPI). The wrapper script calls its
-  CLI (`virtnbdbackup`, `virtnbdrestore`).
-  - Upstream builds the RPM on AlmaLinux 10 with its dependencies declared
-    (`python3-libvirt`, `python3-libnbd`, `python3-lxml`, `python3-tqdm`,
-    `python3-lz4`, `python3-paramiko`, `python3-colorlog`, `qemu-img`, `nbdkit`
-    packages and others), so `dnf` resolves them and the tool runs on the system
-    Python with the libvirt and libnbd bindings. Some dependencies may need EPEL.
-  - Download the RPM with `get_url` and a pinned sha256 checksum, then install it
-    with `dnf`. The RPM is unsigned and not in a repo, so bump the version
-    variable and checksum to upgrade.
-  - Confirm it works on AlmaLinux 10 (libvirt 12.5.0, QEMU 10.1.0). Fallback is a
+- [x] **Install [`virtnbdbackup`](https://github.com/abbbi/virtnbdbackup) from
+  EPEL** with Ansible (`epel-release`, then the `virtnbdbackup` package). EPEL 10
+  has 2.47; newer versions (2.55 so far) sit in `epel-testing` until promoted. The
+  wrapper script calls its CLI (`virtnbdbackup`, `virtnbdrestore`).
+  **Done Dec 4: installed with `--tags vm_backup`; the `qcow2` disks are all
+  `compat: 1.1`, and a full plus incremental backup of `proxy-prod` worked on
+  2.47 (and earlier on the upstream 2.55 RPM).**
+  - The package declares its dependencies (`python3-libvirt`, `python3-libnbd`,
+    `python3-lxml`, `python3-tqdm`, `python3-lz4`, `python3-paramiko`,
+    `python3-colorlog`, `qemu-img`, `nbdkit` packages and others). Several of
+    these (colorlog, lz4, paramiko, tqdm) come from EPEL, so the repo is required.
+  - Updates arrive with normal `dnf` updates, so re-run the `proxy-prod` test
+    after a `virtnbdbackup` upgrade before trusting it.  - Confirm it works on AlmaLinux 10 (libvirt 12.5.0, QEMU 10.1.0). Fallback is a
     venv with `--system-site-packages` and `pip install` from the release
     tarball (never `pip install nbd`, which is a different project), then
     `virsh backup-begin` in pull mode with an NBD export.
   - Incremental backups need qcow2 **v3** disks. The domain templates use
     qcow2, but check `qemu-img info` on each disk (`compat: 1.1`) and convert
     with `qemu-img convert -O qcow2 -o compat=1.1` if any is v2.
-- [ ] **Use pull mode with checkpoints.** A full backup once a week plus nightly
-  incrementals (`-l full` into a new weekly directory, `-l auto` or incremental
-  into the same one), with `--quiesce` once the guest agent is confirmed working.
+- [x] **Use pull mode with checkpoints.** A full backup once a week plus nightly
+  incrementals (`-l full` into a new weekly directory, `-l inc` into the same
+  one). There is no `--quiesce` flag: `virtnbdbackup` freezes through the guest
+  agent automatically (`-F` limits the mount points), and a failed freeze is only
+  a warning.
   The container-manager disk is about 463 GB, so only the full backup is large;
   incrementals are small. Check how a new full chain interacts with the existing
   libvirt checkpoints.
@@ -80,9 +82,13 @@ Goal: a NAS stall or slow write must never reach the guest's disk.
 - [ ] **Retention by chain.** Keep a full backup with its incrementals together,
   and delete a whole chain only after the next full backup is verified. Retention
   is currently 5 days.
-- [ ] **Move the work out of the shell template** into a tested Python script,
+- [x] **Move the work out of the shell template** into a tested Python script,
   deployed by [setup_vm_backup.yml](tasks/setup_vm_backup.yml).
   It writes metrics for each run (see Monitoring and alerting).
+  **Done: [vm_backup.py](files/vm_backup.py) with unit tests
+  (`python3 -m unittest discover -s home-server/tests`), configured from
+  [vm_backup.json.j2](templates/vm_backup.json.j2). Run only this part with
+  `--tags vm_backup`.**
 - [ ] **Alert on failure** (not only logs), and on a backup that has not
   succeeded within the expected window. See Monitoring and alerting.
 
@@ -263,6 +269,17 @@ Needs the hypervisor to expose metrics:
 ## Verify before re-enabling
 
 - [ ] Test on `proxy-prod` first, then Home Assistant, then container-manager.
+  - [x] `proxy-prod` to a local directory (Dec 4): full backup 6.3 min, 12.9 GB,
+    freeze about 1 s, verified; incremental 23 MB; no SELinux denials; restore
+    of the chain mounted read-only and read fine. `e2fsck -n` shows only
+    orphaned inodes, which is normal for a live filesystem.
+  - [x] `proxy-prod` to the NAS (Dec 4, 2.47): full 12.9 GB in 2.7 min plus 1.9 min
+    verify, incremental 20 MB in 3 s, freeze under 1 s, no new NFS messages,
+    guest still running. Chain is in
+    `/mnt/truenas_shares/vm/virtnbdbackup/proxy-prod/2026-W49`.
+  - [ ] Failure paths on `proxy-prod`: tiny scratch limit and short max runtime.
+  - [ ] Home Assistant (enable it in `vm_backup_vms`; check the freeze hook).
+  - [ ] container-manager.
 - [ ] **Restore test** for each VM from a full backup plus incrementals, onto a
   separate VM or disk, and confirm it boots and the data is intact.
 - [ ] Simulate a NAS stall (for example by making the mount unavailable) and

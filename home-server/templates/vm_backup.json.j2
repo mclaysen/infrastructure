@@ -1,0 +1,22 @@
+{% set vms = [] %}
+{% for vm in vm_backup_vms %}
+{% set _ = vms.append({
+  "name": vm.name,
+  "enabled": vm.enabled,
+  "max_runtime_seconds": vm.max_runtime_hours * 3600,
+  "scratch_limit_bytes": vm.scratch_limit_gib * 1073741824,
+  "scratch_min_free_bytes": vm.scratch_min_free_gib * 1073741824,
+  "nas_min_free_bytes": vm.target_min_free_gib * 1073741824,
+}) %}
+{% endfor %}
+{{ {
+  "backup_root": vm_backup_root,
+  "nas_mount": vm_backup_mount_point,
+  "scratch_dir": vm_backup_scratch_dir,
+  "state_file": vm_backup_state_dir ~ "/state.json",
+  "lock_file": "/run/vm-backup.lock",
+  "log_dir": vm_backup_log_dir,
+  "metrics_file": vm_backup_metrics_file,
+  "keep_chains": vm_backup_keep_chains,
+  "vms": vms,
+} | to_nice_json }}

@@ -78,3 +78,5 @@
 
     - name: Setup VM backup
       ansible.builtin.import_tasks: home-server/tasks/setup_vm_backup.yml
+      tags:
+        - vm_backup
