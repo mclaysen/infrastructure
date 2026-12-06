@@ -26,6 +26,23 @@ groups:
           summary: "Guest agent did not answer before the backup of {{ $labels.vm }}"
           description: "The backup of {{ $labels.vm }} was crash-consistent only, because its disk could not be frozen."
 
+      - alert: VMBackupNoRecentFull
+        expr: time() - vm_backup_last_full_success_timestamp_seconds > 8 * 86400
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "No successful full backup of {{ $labels.vm }} in 8 days"
+          description: "The weekly full backup of {{ $labels.vm }} has not succeeded for {{ $value | humanizeDuration }}, so the chain is getting long."
+
+      - alert: VMBackupRunTooLong
+        expr: time() - vm_backup_run_started_timestamp_seconds > on(vm) vm_backup_run_timeout_seconds
+        labels:
+          severity: critical
+        annotations:
+          summary: "Backup of {{ $labels.vm }} is past its time limit"
+          description: "The backup has been running for {{ $value | humanizeDuration }}. The wrapper should have aborted it, so it may be hung on the NAS or have been killed."
+
       - alert: VMBackupTargetUnavailable
         expr: vm_backup_target_ok == 0
         labels:
