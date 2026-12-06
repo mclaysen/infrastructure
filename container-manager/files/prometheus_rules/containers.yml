@@ -1,0 +1,20 @@
+groups:
+  - name: containers
+    rules:
+      - alert: ProtonMailBridgeDown
+        expr: absent(container_last_seen{name="protonmail_bridge-protonmail-bridge-1"})
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: The Proton Mail Bridge container is not running
+          description: Alertmanager cannot send email without it. Discord notifications still work.
+
+      - alert: CAdvisorDown
+        expr: up{job="cadvisor"} == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Cannot scrape cAdvisor
+          description: Container alerts, including the Proton Mail Bridge check, cannot fire without it.

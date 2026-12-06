@@ -201,26 +201,28 @@ summary dashboard.
 
 Independent of the backup rework, so it can ship first:
 
-- [ ] **Add Alertmanager** to the monitoring stack
+- [x] **Add Alertmanager** to the monitoring stack
   ([monitoring.yml.j2](../container-manager/stacks/monitoring.yml.j2)) on
   `monitoring-network` and the external `protonmail-network`, with a data volume
   for silences. Start it after the `protonmail_bridge` stack.
-- [ ] **Alertmanager config template.** SMTP via `{{ email_domain }}:{{ email_port }}`
+- [x] **Alertmanager config template.** SMTP via `{{ email_domain }}:{{ email_port }}`
   (`protonmail-bridge:25`), no TLS, authenticating as `email_user`. Put the
   password in a separate secret file (`root:root`, `0600`) and use
   `smtp_auth_password_file`. Group by `alertname` and `vm`, send resolved
   notifications, repeat every 12h or so.
-- [ ] **Discord receiver.** Add a `discord_configs` receiver next to the email one
+- [x] **Discord receiver.** Add a `discord_configs` receiver next to the email one
   and send all alerts and resolved notices to both (`continue: true`). Keep the
   webhook URL in a secret file (`root:root`, `0600`) and use the file option
   supported by the pinned Alertmanager version. Use one Discord server with
   `#alerts` and `#heartbeat` channels.
-- [ ] **Prometheus config.** Add `alerting`, `rule_files`, and scrape jobs for
+- [x] **Prometheus config.** Add `alerting`, `rule_files`, and scrape jobs for
   Alertmanager and the hypervisor. Validate with `promtool check config` and
   `promtool check rules` (and `amtool check-config`) in Ansible.
-- [ ] **Add Alertmanager as a Grafana datasource** so active alerts and silences
-  show next to the dashboards.
-- [ ] **Send a test alert** (`amtool alert add`) and confirm the email arrives.
+- [x] **Add Alertmanager as a Grafana datasource** so active alerts and silences
+  show next to the dashboards. **Done Dec 5 in
+  [grafana.yml](../container-manager/playbooks/grafana.yml).**
+- [x] **Send a test alert** (`amtool alert add`) and confirm the email arrives.
+  **Done Dec 5: a test alert posted to the API reached Discord and email.**
 - [ ] **Self-host Healthchecks on the VPS.** One `healthchecks/healthchecks`
   container with SQLite on a persistent volume, in a new
   `docker-compose-healthchecks.yml` in `vps-tunnel` deployed by
@@ -261,14 +263,22 @@ Needs the hypervisor to expose metrics:
   container-manager VM on 9100. The `hypervisor` job is in
   [prometheus_config.yml.j2](../container-manager/stacks/prometheus_config.yml.j2)
   and `vm_backup_*` series are in Prometheus.**
-- [ ] **Backup metrics.** The script writes `vm_backup_*` metrics atomically
-  (temp file, then `mv`): last run and last success timestamps, status, duration
-  and bytes per VM, time since the last full, `vm_backup_running`, and pre-flight
-  failures by reason.
-- [ ] **Alert rules:** backup failed, no success in 30h, no full in 8 days, run
+- [x] **Backup metrics.** The script writes `vm_backup_*` metrics atomically
+  (temp file, then `mv`): last run and last success timestamps, status, duration,
+  bytes, full or incremental, guest agent state and failure reason per VM, plus
+  target and scratch pre-flight state and free space.
+- [ ] **More backup metrics:** last full timestamp per VM (for "no full in 8
+  days" and chain age) and `vm_backup_running` (for a run-too-long alert).
+- [ ] **Alert rules** ([vm_backup.yml](../container-manager/files/prometheus_rules/vm_backup.yml)
+  deployed Dec 5; failed, stale (30h), guest agent, target unavailable, low NAS
+  and scratch space, hypervisor down and textfile error are done. Still needs a
+  last-full-timestamp metric for "no full in 8 days", and a run-too-long alert):
+  backup failed, no success in 30h, no full in 8 days, run
   longer than expected, pre-flight skipped, metrics missing or hypervisor down,
   scratch or NAS space low.
-- [ ] **"VM Backups" dashboard:** time since last success and status per VM,
+- [ ] **"VM Backups" dashboard** ([vm_backups.json](../container-manager/grafana_dashboards/vm_backups.json)
+  deployed Dec 5; chain age still needs the last-full-timestamp metric):
+  time since last success and status per VM,
   chain age, duration, size, scratch space.
 
 ## Verify before re-enabling
