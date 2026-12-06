@@ -98,6 +98,8 @@ cadvisor_listen_ip: 172.17.0.1
 cadvisor_port: 8080
 cadvisor_version: 0.55.1
 node_exporter_version: 1.10.2
+# The container manager VM runs Prometheus; only it may scrape node_exporter.
+prometheus_scrape_source_ip: 192.168.86.202
 
 sudoers_file_path: /etc/sudoers.d/ansible-file
 

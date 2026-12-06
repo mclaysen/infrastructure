@@ -1,0 +1,23 @@
+---
+- name: Create the node_exporter textfile directory
+  ansible.builtin.file:
+    path: "{{ vm_backup_metrics_file | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Install node_exporter
+  ansible.builtin.import_role:
+    name: geerlingguy.node_exporter
+  vars:
+    node_exporter_options: "--collector.textfile.directory={{ vm_backup_metrics_file | dirname }}"
+
+- name: Allow Prometheus on the container manager to scrape node_exporter
+  ansible.posix.firewalld:
+    rich_rule: >-
+      rule family="ipv4" source address="{{ prometheus_scrape_source_ip }}"
+      port port="9100" protocol="tcp" accept
+    permanent: true
+    immediate: true
+    state: enabled
