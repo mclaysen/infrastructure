@@ -1,0 +1,71 @@
+groups:
+  - name: vm_backup
+    rules:
+      - alert: VMBackupFailed
+        expr: vm_backup_last_run_success == 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Backup of {{ $labels.vm }} failed"
+          description: "The last backup run of {{ $labels.vm }} failed. See /var/log/vm-backup/ on the hypervisor."
+
+      - alert: VMBackupStale
+        expr: time() - vm_backup_last_success_timestamp_seconds > 30 * 3600
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No successful backup of {{ $labels.vm }} in 30 hours"
+          description: "{{ $labels.vm }} last backed up successfully {{ $value | humanizeDuration }} ago."
+
+      - alert: VMBackupGuestAgentDown
+        expr: vm_backup_guest_agent_ok == 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Guest agent did not answer before the backup of {{ $labels.vm }}"
+          description: "The backup of {{ $labels.vm }} was crash-consistent only, because its disk could not be frozen."
+
+      - alert: VMBackupTargetUnavailable
+        expr: vm_backup_target_ok == 0
+        labels:
+          severity: critical
+        annotations:
+          summary: The VM backup target failed its pre-flight check
+          description: The NAS share was unmounted, slow to answer, or full when the last backup started, so the run was skipped.
+
+      - alert: VMBackupTargetLowSpace
+        expr: vm_backup_target_free_bytes < 1e12
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: VM backup target has less than 1 TB free
+          description: "{{ $value | humanize1024 }}B free on the backup target at the last pre-flight."
+
+      - alert: VMBackupScratchLowSpace
+        expr: vm_backup_scratch_free_bytes < 30 * 1024 * 1024 * 1024
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: VM backup scratch space is low
+          description: "{{ $value | humanize1024 }}B free in the scratch directory at the last pre-flight."
+
+      - alert: HypervisorMetricsDown
+        expr: up{job="hypervisor"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Cannot scrape node_exporter on the hypervisor
+          description: Backup metrics are not being collected, so backup alerts cannot fire.
+
+      - alert: HypervisorTextfileError
+        expr: node_textfile_scrape_error{job="hypervisor"} == 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: node_exporter cannot read the backup metrics file
+          description: The textfile collector on the hypervisor reports an error reading /var/lib/node_exporter/textfile.

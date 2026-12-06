@@ -251,11 +251,16 @@ Independent of the backup rework, so it can ship first:
 
 Needs the hypervisor to expose metrics:
 
-- [ ] **Install node_exporter on the home-server host** (role
+- [x] **Install node_exporter on the home-server host** (role
   `geerlingguy.node_exporter`, version already in `group_vars/home_server/vars.yml`)
   with `--collector.textfile.directory`, and add a `hypervisor` scrape job. This
   also provides the filesystem metrics for scratch and NAS space, and the NIC and
   bridge metrics in the main README TODO.
+  **Done Dec 5: [setup_node_exporter.yml](tasks/setup_node_exporter.yml)
+  (`--tags monitoring`) installs it, and a firewalld rich rule allows only the
+  container-manager VM on 9100. The `hypervisor` job is in
+  [prometheus_config.yml.j2](../container-manager/stacks/prometheus_config.yml.j2)
+  and `vm_backup_*` series are in Prometheus.**
 - [ ] **Backup metrics.** The script writes `vm_backup_*` metrics atomically
   (temp file, then `mv`): last run and last success timestamps, status, duration
   and bytes per VM, time since the last full, `vm_backup_running`, and pre-flight
