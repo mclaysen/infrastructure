@@ -434,6 +434,7 @@ def apply_outcome(vm_state: dict, outcome: Outcome, started: float, finished: fl
     if outcome.ok:
         vm_state["last_success"] = finished
         if outcome.level == "full":
+            vm_state["last_full_success"] = finished
             vm_state["needs_new_chain"] = False
             vm_state["verified"].append(outcome.chain)
     elif outcome.level == "inc" or outcome.chain_bad:
@@ -473,9 +474,17 @@ def render_metrics(cfg: Config, state: dict) -> str:
 
     for vm in cfg.vms:
         s = state.get(vm.name)
-        if not s or "last_run" not in s:
+        if not s:
             continue
         lab = f'{{vm="{label(vm.name)}"}}'
+        add("vm_backup_running", "1 while a backup of the VM is in progress.", lab, int(bool(s.get("running"))))
+        if s.get("running") and s.get("run_started"):
+            add("vm_backup_run_started_timestamp_seconds", "Unix time the current backup started.", lab, int(s["run_started"]))
+            # The wrapper aborts a backup at its own limits; this bound only trips if it hangs or dies.
+            timeout = vm.max_runtime_seconds + vm.verify_timeout_seconds + 600
+            add("vm_backup_run_timeout_seconds", "Longest a backup of the VM can legitimately take.", lab, timeout)
+        if "last_run" not in s:
+            continue
         add("vm_backup_last_run_timestamp_seconds", "Unix time of the last backup attempt.", lab, int(s["last_run"]))
         add("vm_backup_last_run_success", "1 if the last attempt succeeded, 0 if it failed.", lab, s["last_status"])
         add("vm_backup_last_run_duration_seconds", "Duration of the last attempt.", lab, round(s["last_duration"], 1))
@@ -483,6 +492,8 @@ def render_metrics(cfg: Config, state: dict) -> str:
         add("vm_backup_last_run_full", "1 if the last attempt was a full backup.", lab, int(s["last_level"] == "full"))
         if s.get("last_success"):
             add("vm_backup_last_success_timestamp_seconds", "Unix time of the last successful backup.", lab, int(s["last_success"]))
+        if s.get("last_full_success"):
+            add("vm_backup_last_full_success_timestamp_seconds", "Unix time of the last successful full backup.", lab, int(s["last_full_success"]))
         if s.get("guest_agent_ok") is not None:
             add("vm_backup_guest_agent_ok", "1 if the guest agent answered before the backup.", lab, int(s["guest_agent_ok"]))
         if s["last_status"] == 0:
@@ -583,9 +594,9 @@ def main(argv: list[str] | None = None) -> int:
             failures += 1
             continue
         vm_state = state.setdefault(vm.name, {})
-        vm_state["running"] = True
-        save()
         started = time.time()
+        vm_state.update(running=True, run_started=started)
+        save()
         outcome = backup_vm(cfg, vm, vm_state, host, args.force_full)
         apply_outcome(vm_state, outcome, started, time.time())
         if outcome.ok and outcome.chain in vm_state["verified"]:

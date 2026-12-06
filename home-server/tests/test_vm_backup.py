@@ -263,6 +263,29 @@ class StateAndMetrics(Base):
         self.assertIn('vm_backup_last_failure_info{vm="proxy-prod",reason="virtnbdbackup exited with code 1"} 1', text)
         self.assertEqual(text.count("# TYPE vm_backup_last_run_success"), 1)
 
+    def test_full_success_timestamp_only_moves_on_a_successful_full(self):
+        self.backup()
+        full = self.state["last_full_success"]
+        self.backup()
+        self.assertEqual(self.state["last_full_success"], full)
+        text = vb.render_metrics(self.cfg, {"proxy-prod": self.state})
+        self.assertIn(f'vm_backup_last_full_success_timestamp_seconds{{vm="proxy-prod"}} {int(full)}', text)
+
+    def test_running_vm_exposes_start_time_and_timeout(self):
+        state = {"proxy-prod": {"running": True, "run_started": 1000.0}}
+        text = vb.render_metrics(self.cfg, state)
+        self.assertIn('vm_backup_running{vm="proxy-prod"} 1', text)
+        self.assertIn('vm_backup_run_started_timestamp_seconds{vm="proxy-prod"} 1000', text)
+        timeout = self.vm.max_runtime_seconds + self.vm.verify_timeout_seconds + 600
+        self.assertIn(f'vm_backup_run_timeout_seconds{{vm="proxy-prod"}} {timeout}', text)
+        self.assertNotIn("vm_backup_last_run_success", text)
+
+    def test_idle_vm_reports_not_running_without_a_start_time(self):
+        self.backup()
+        text = vb.render_metrics(self.cfg, {"proxy-prod": self.state})
+        self.assertIn('vm_backup_running{vm="proxy-prod"} 0', text)
+        self.assertNotIn("vm_backup_run_started_timestamp_seconds", text)
+
 
 class Main(Base):
     def write_config(self):
