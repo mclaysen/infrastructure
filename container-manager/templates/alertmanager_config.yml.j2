@@ -1,0 +1,27 @@
+global:
+  resolve_timeout: 5m
+  smtp_smarthost: "{{ email_domain }}:{{ email_port }}"
+  smtp_from: "{{ alertmanager_email_from }}"
+  smtp_auth_username: "{{ email_user }}"
+  smtp_auth_password_file: /run/secrets/alertmanager_smtp_password
+  # Proton Mail Bridge listens without TLS verification on the internal network,
+  # the same way Ghost connects to it.
+  smtp_require_tls: false
+  smtp_tls_config:
+    insecure_skip_verify: true
+
+route:
+  receiver: notifications
+  group_by: [alertname, vm]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 12h
+
+receivers:
+  - name: notifications
+    email_configs:
+      - to: "{{ alertmanager_email_to }}"
+        send_resolved: true
+    discord_configs:
+      - webhook_url_file: /run/secrets/alertmanager_discord_notifications
+        send_resolved: true

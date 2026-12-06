@@ -62,6 +62,7 @@
         - value: "{{ ghost_database_password }}"
         - value: "{{ ghost_database_root_password }}"
         - value: "{{ email_password }}"
+        - value: "{{ discord_notifications_webhook }}"
         - value: "{{ unifi_unpoller_password }}"
         - value: "{{ max_mind_account_id }}"
         - value: "{{ max_mind_license_key }}"
@@ -122,6 +123,19 @@
         - {src: ../stacks/immich.database-pass.env.j2, dest: /opt/compose/immich/database-pass.env }
         - {src: ../stacks/immich.postgres-pass.env.j2, dest: /opt/compose/immich/postgres-pass.env }
         - {src: ../stacks/monitoring.dozzle.cert.env.j2, dest: /opt/compose/monitoring/monitoring.dozzle.cert.env }
+
+    # Alertmanager runs as nobody (65534) and reads these as Docker secret files.
+    - name: Create Alertmanager secret files
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        mode: '0400'
+        owner: '65534'
+        group: '65534'
+      no_log: true
+      loop:
+        - {src: ../stacks/monitoring.alertmanager-smtp-pass.secret.j2, dest: /opt/compose/monitoring/alertmanager-smtp-pass.secret }
+        - {src: ../stacks/monitoring.alertmanager-discord.secret.j2, dest: /opt/compose/monitoring/alertmanager-discord.secret }
 
     - name: Create smarthome config directory
       ansible.builtin.file:
@@ -282,6 +296,8 @@
         group: "{{ username }}"
       loop:
         - "{{ alloy_config_dir }}"
+        - "{{ prometheus_rules_dir }}"
+        - "{{ alertmanager_config_path | ansible.builtin.dirname }}"
         - "{{ loki_config_path | ansible.builtin.dirname }}"
         - "{{ blackbox_exporter_config_path | ansible.builtin.dirname }}"
 
@@ -292,6 +308,56 @@
         mode: '0644'
       notify: Recreate Prometheus
 
+    - name: Copy Prometheus alert rules
+      ansible.builtin.copy:
+        src: ../files/prometheus_rules/
+        dest: "{{ prometheus_rules_dir }}/"
+        mode: '0644'
+      notify: Recreate Prometheus
+
+    - name: Place Alertmanager configuration
+      ansible.builtin.template:
+        src: ../templates/alertmanager_config.yml.j2
+        dest: "{{ alertmanager_config_path }}"
+        mode: '0644'
+        owner: "{{ username }}"
+        group: "{{ username }}"
+      notify: Recreate Alertmanager
+
+    - name: Validate Alertmanager configuration
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --entrypoint
+          - amtool
+          - -v
+          - "{{ alertmanager_config_path }}:/etc/alertmanager/alertmanager.yml:ro"
+          - prom/alertmanager:{{ alertmanager_version }}
+          - check-config
+          - /etc/alertmanager/alertmanager.yml
+      changed_when: false
+      check_mode: false
+
+    - name: Validate Prometheus configuration and rules
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --entrypoint
+          - promtool
+          - -v
+          - "{{ prometheus_config_path }}:/etc/prometheus/prometheus.yml:ro"
+          - -v
+          - "{{ prometheus_rules_dir }}:/etc/prometheus/rules:ro"
+          - prom/prometheus:{{ prometheus_version }}
+          - check
+          - config
+          - /etc/prometheus/prometheus.yml
+      changed_when: false
+      check_mode: false
     - name: Place SNMP Exporter configuration
       ansible.builtin.template:
         src: ../stacks/snmp_config.yml.j2

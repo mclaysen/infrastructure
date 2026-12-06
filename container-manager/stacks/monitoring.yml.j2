@@ -21,9 +21,37 @@ services:
       - /etc/timezone:/etc/timezone:ro
       - /etc/localtime:/etc/localtime:ro
       - {{ prometheus_config_path }}:/etc/prometheus/prometheus.yml
+      - {{ prometheus_rules_dir }}:/etc/prometheus/rules:ro
       - prometheus_data:/prometheus
     networks:
       - monitoring-network
+  alertmanager:
+    container_name: alertmanager
+    image: prom/alertmanager:{{ alertmanager_version }}
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --web.external-url=http://{{ container_manager_host_ip }}:{{ alertmanager_host_port }}
+    ports:
+      - "{{ container_manager_host_ip }}:{{ alertmanager_host_port }}:9093"
+    volumes:
+      - /etc/timezone:/etc/timezone:ro
+      - /etc/localtime:/etc/localtime:ro
+      - {{ alertmanager_config_path }}:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager_data:/alertmanager
+    secrets:
+      - alertmanager_smtp_password
+      - alertmanager_discord_notifications
+    networks:
+      - monitoring-network
+      - protonmail-network
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9093/-/healthy"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
   grafana:
     image: grafana/grafana-enterprise:{{ grafana_version }}
     container_name: grafana
@@ -180,6 +208,8 @@ volumes:
     name: monitoring_stack_grafana_storage
   prometheus_data:
     name: monitoring_stack_prometheus_data
+  alertmanager_data:
+    name: monitoring_stack_alertmanager_data
   loki_data:
     name: monitoring_stack_loki_data
   alloy_data:
@@ -190,5 +220,13 @@ networks:
   monitoring-network:
     name: monitoring-network
     external: true
+  protonmail-network:
+    name: protonmail-network
+    external: true
   pangolin_network:
     external: true
+secrets:
+  alertmanager_smtp_password:
+    file: ./alertmanager-smtp-pass.secret
+  alertmanager_discord_notifications:
+    file: ./alertmanager-discord.secret

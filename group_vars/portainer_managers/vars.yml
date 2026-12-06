@@ -80,6 +80,12 @@ unpoller_version: v2.33.0@sha256:654764c5202f936601aa66a9892783c9d0fca13eba619ed
 prometheus_version: v3.9.1@sha256:1f0f50f06acaceb0f5670d2c8a658a599affe7b0d8e78b898c1035653849a702
 prometheus_host_port: 9091
 prometheus_config_path: /home/{{ username }}/docker/monitoring/prometheus/prometheus.yml
+prometheus_rules_dir: /home/{{ username }}/docker/monitoring/prometheus/rules
+alertmanager_version: v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+alertmanager_host_port: 9093
+alertmanager_config_path: /home/{{ username }}/docker/monitoring/alertmanager/alertmanager.yml
+alertmanager_email_from: "{{ ghost_email_from }}"
+alertmanager_email_to: "{{ email_address }}"
 grafana_provisioning_path: /home/{{ username }}/docker/monitoring/grafana/provisioning
 grafana_dashboards_path: /home/{{ username }}/docker/monitoring/grafana/dashboards
 grafana_url: http://192.168.86.202:3001
@@ -91,6 +97,7 @@ loki_host_port: 3100
 goflow2_version: v2.2.7@sha256:b8fdc8f3666b05b0022ada3a3c8c50dcde97f7d19e3f42d050695fa0571fb952
 max_mind_geoipupdate_version: v8.0.0@sha256:51e70dd6f16cd3e4d845ac02d09940b10772a75b9d741427d235a78570923c1d
 nginx_prometheus_exporter_target: 192.168.86.168:9113
+hypervisor_node_exporter_target: 192.168.86.198:9100
 snmp_exporter_version: v0.30.1@sha256:e5fd5e8b43ace6c088fe9bf0b37b7fff0e04380bee352be7ec41b853a4dd5859
 snmp_exporter_config_path: /home/{{ username }}/docker/monitoring/snmp_exporter/snmp.yml
 snmp_synology_username: snmp_syno

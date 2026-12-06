@@ -28,6 +28,14 @@
     dependencies: false
     recreate: always
 
+- name: Recreate Alertmanager
+  community.docker.docker_compose_v2:
+    project_src: /opt/compose/monitoring
+    project_name: monitoring
+    services: [alertmanager]
+    dependencies: false
+    recreate: always
+
 - name: Recreate SNMP exporter
   community.docker.docker_compose_v2:
     project_src: /opt/compose/monitoring
