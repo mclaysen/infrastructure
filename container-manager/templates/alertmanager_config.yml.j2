@@ -4,9 +4,10 @@ global:
   smtp_from: "{{ alertmanager_email_from }}"
   smtp_auth_username: "{{ email_user }}"
   smtp_auth_password_file: /run/secrets/alertmanager_smtp_password
-  # Proton Mail Bridge listens without TLS verification on the internal network,
-  # the same way Ghost connects to it.
-  smtp_require_tls: false
+  # The Bridge advertises STARTTLS with a self-signed certificate, so require
+  # the upgrade but skip verification. Without it, PLAIN auth is refused as
+  # unencrypted and delivery only works intermittently.
+  smtp_require_tls: true
   smtp_tls_config:
     insecure_skip_verify: true
 
@@ -22,6 +23,20 @@ receivers:
     email_configs:
       - to: "{{ alertmanager_email_to }}"
         send_resolved: true
+        # Plain text only: the default HTML body has a viewport meta tag that
+        # makes the Bridge log "Media Type parsing error" for every message.
+        html: ""
+        text: |-
+{% raw %}
+          [{{ .Status | toUpper }}{{ if eq .Status "firing" }}:{{ .Alerts.Firing | len }}{{ end }}] {{ .CommonLabels.alertname }}
+          {{ range .Alerts }}
+          {{ .Annotations.summary }}
+          {{ .Annotations.description }}
+          {{ range .Labels.SortedPairs }}  {{ .Name }} = {{ .Value }}
+          {{ end }}Started: {{ .StartsAt.Format "2006-01-02 15:04:05 MST" }}{{ if eq .Status "resolved" }}
+          Ended: {{ .EndsAt.Format "2006-01-02 15:04:05 MST" }}{{ end }}
+          {{ end }}
+{% endraw %}
     discord_configs:
       - webhook_url_file: /run/secrets/alertmanager_discord_notifications
         send_resolved: true

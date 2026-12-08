@@ -141,7 +141,7 @@ vm_backup_state_dir: /var/lib/vm-backup
 vm_backup_log_dir: /var/log/vm-backup
 vm_backup_metrics_file: /var/lib/node_exporter/textfile/vm_backup.prom
 vm_backup_keep_chains: 2
-# Only proxy-prod has been tested. Tune and enable the others after their test runs.
+# Only proxy-prod and home-assistant-prod have been tested. Tune and enable the others after their test runs.
 vm_backup_vms:
   - name: "{{ reverse_proxy_vm_name }}"
     enabled: true
@@ -150,7 +150,7 @@ vm_backup_vms:
     scratch_min_free_gib: 20
     target_min_free_gib: 50
   - name: "{{ home_assistant_vm_name }}"
-    enabled: false
+    enabled: true
     max_runtime_hours: 2
     scratch_limit_gib: 10
     scratch_min_free_gib: 20
