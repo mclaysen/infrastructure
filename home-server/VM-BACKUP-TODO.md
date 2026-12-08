@@ -68,20 +68,24 @@ Goal: a NAS stall or slow write must never reach the guest's disk.
   The container-manager disk is about 463 GB, so only the full backup is large;
   incrementals are small. Check how a new full chain interacts with the existing
   libvirt checkpoints.
-- [ ] **Write backups to local scratch first** and copy to the NAS afterwards, so
-  a stalled NFS mount cannot block the VM. Check free space before starting and
-  abort if there is not enough. The host root has about 98 GB free, and the
-  home-assistant disk is about 80 GB, so local staging only works for the
-  smaller VMs and incrementals.
-- [ ] **Run one VM at a time** instead of all three at 00:30.
-- [ ] **Pre-flight check of the NAS** before each run (mounted, responds within a
+- [x] **Keep guest writes off the NAS.** Backup data goes straight to the NAS, but
+  pull mode sends the guest's writes made during the backup to the local
+  `--scratchdir`. A stalled NFS mount can then only stall the backup reader, not
+  the VM. Staging the data locally and copying afterwards is not needed (and the
+  container-manager disk would not fit). The wrapper checks free space before
+  starting and aborts if scratch fills.
+- [x] **Run one VM at a time** instead of all three at 00:30. **Done: the wrapper
+  backs up each VM in turn under a lock file.**
+- [x] **Pre-flight check of the NAS** before each run (mounted, responds within a
   short timeout, enough free space). Skip the run and alert if it fails, rather
-  than hanging.
-- [ ] **Timeouts and failure handling.** Exit non-zero on any failure, abort the
+  than hanging. **Done in the wrapper (unit-tested). The failure case has not been
+  tried against the real NAS.**
+- [x] **Timeouts and failure handling.** Exit non-zero on any failure, abort the
   backup job cleanly, and do not leave a running backup job after an error.
-- [ ] **Retention by chain.** Keep a full backup with its incrementals together,
-  and delete a whole chain only after the next full backup is verified. Retention
-  is currently 5 days.
+  **Done in the wrapper (unit-tested). Not yet tried on a real VM.**
+- [x] **Retention by chain.** Keep a full backup with its incrementals together,
+  and delete a whole chain only after the next full backup is verified. **Done:
+  `vm_backup_keep_chains: 2`; a chain is pruned only after the new full verifies.**
 - [x] **Move the work out of the shell template** into a tested Python script,
   deployed by [setup_vm_backup.yml](tasks/setup_vm_backup.yml).
   It writes metrics for each run (see Monitoring and alerting).
@@ -150,7 +154,7 @@ attached) and the one that failed most often.
        '{"execute":"guest-ping"}'` works.
      - [x] `sudo virsh domfsfreeze container-manager-prod` then `sudo virsh
        domfsthaw container-manager-prod` work, and the containers recover.
-  3. [ ] **Home Assistant**
+  3. [x] **Home Assistant** (backup tested Dec 7; the shutdown retry is still open)
      - [x] Take a Home Assistant backup first (done Dec 3, stored in 3 locations).
      - [x] `sudo virsh shutdown home-assistant-prod` and wait much longer than you
        think necessary (the Nov 29 graceful shutdown hung). Only force it as a
@@ -167,28 +171,38 @@ attached) and the one that failed most often.
        booting (seen Dec 4, right after the VM started), so wait until the UI
        loads before retrying. The backup wrapper must treat a failed freeze
        explicitly and never leave the guest frozen.
-     - [ ] Retry `sudo virsh shutdown home-assistant-prod` once the agent works to
-       see whether it now completes (the "QEMU guest handling" item).
-- [ ] **Scratch directory** on local storage with enough free space for all the
+     - [x] Retry `sudo virsh shutdown home-assistant-prod` once the agent works to
+       see whether it now completes (the "QEMU guest handling" item). Dec 7: shut
+       off in about 50 s. After `virsh start` the UI answered in about 1.5 min,
+       the agent immediately, and the freeze hook was accepted about 2.5 min
+       after start.
+- [x] **Scratch directory** on local storage with enough free space for all the
   data the guest changes during a backup (`--scratchdir`, default `/var/tmp`).
   Check free space on `images-bulk` and on root; the plan's 98 GB figure is for
   root. Size it from the guest's write rate times the full backup duration.
-- [ ] **Weekly directory per chain** on the NAS, for example
+  **Done: `vm_backup_scratch_dir` and per-VM limits are in
+  [vars.yml](../group_vars/home_server/vars.yml); the container-manager limit
+  (40 GiB) still needs tuning after its first full backup.**
+- [x] **Weekly directory per chain** on the NAS, for example
   `container-manager/<ISO year>-W<week>`, with `-l auto`: the first run in an
   empty directory is the full, later runs are incrementals. The full goes
-  straight to the NAS, because the disk is too big to stage locally.
-- [ ] **Watchdog in the wrapper.** While `virtnbdbackup` runs, watch scratch
+  straight to the NAS, because the disk is too big to stage locally. **Done: the
+  wrapper names chains `<vm>/<ISO year>-W<week>` and picks full or incremental.**
+- [x] **Watchdog in the wrapper.** While `virtnbdbackup` runs, watch scratch
   usage, output growth and a hard timeout. On a limit, run
   `virsh domjobabort container-manager`, stop the process, remove the scratch
   files, and report failure. A process stuck on a hung NFS write may stay
-  unkillable until the NAS returns; aborting the job frees the guest.
+  unkillable until the NAS returns; aborting the job frees the guest. **Done
+  (unit-tested with fakes); `domjobabort` on a real pull job is still unverified.**
 - [ ] **Test scratch exhaustion** on `proxy-prod` with a tiny scratch directory
   while writing in the guest, and confirm the guest keeps writing. Upstream does
   not document what happens when scratch fills, so do not assume it.
-- [ ] **Verify each chain** with `virtnbdrestore -i <dir> -o verify` (checksums)
-  and `-o dump` (metadata) before deleting the previous chain.
-- [ ] **NAS space for two chains** (current and previous), each a full plus
-  incrementals. `--compress` (lz4) reduces this at some CPU cost.
+- [x] **Verify each chain** with `virtnbdrestore -i <dir> -o verify` (checksums)
+  and `-o dump` (metadata) before deleting the previous chain. **Done: each new
+  full is verified with `-o verify` before the old chain can be pruned.**
+- [x] **NAS space for two chains** (current and previous), each a full plus
+  incrementals. `--compress` (lz4) reduces this at some CPU cost. **The wrapper
+  checks free space on each run, and the NAS has about 25 TB free.**
 
 ## Monitoring and alerting
 
@@ -248,8 +262,15 @@ Independent of the backup rework, so it can ship first:
   `webhook_configs` receiver that pings the Healthchecks URL, so you hear about
   Prometheus, Alertmanager, the Bridge or the container-manager VM being down.
   Test by stopping Alertmanager and confirming the `#heartbeat` notice.
-- [ ] **Alert on the Proton Mail Bridge** container not running, using the
-  cAdvisor metrics already scraped.
+- [x] **Alert on the Proton Mail Bridge** container not running, using the
+  cAdvisor metrics already scraped. **Done Dec 5
+  ([containers.yml](../container-manager/files/prometheus_rules/containers.yml)),
+  with a `CAdvisorDown` companion. It only detects the container being gone, not
+  a Bridge that is running but logged out. Live test Dec 7: stopping the Bridge
+  fired the alert after about 8 minutes (cAdvisor keeps a stopped container for
+  about 5 minutes, then `for: 3m`), and Discord got the firing and resolved
+  notices. The first email test needed `smtp_require_tls: true` to stop
+  intermittent `plainAuth: unencrypted connection` failures.**
 
 Needs the hypervisor to expose metrics:
 
@@ -267,19 +288,17 @@ Needs the hypervisor to expose metrics:
   (temp file, then `mv`): last run and last success timestamps, status, duration,
   bytes, full or incremental, guest agent state and failure reason per VM, plus
   target and scratch pre-flight state and free space.
-- [ ] **More backup metrics:** last full timestamp per VM (for "no full in 8
-  days" and chain age) and `vm_backup_running` (for a run-too-long alert).
-- [ ] **Alert rules** ([vm_backup.yml](../container-manager/files/prometheus_rules/vm_backup.yml)
-  deployed Dec 5; failed, stale (30h), guest agent, target unavailable, low NAS
-  and scratch space, hypervisor down and textfile error are done. Still needs a
-  last-full-timestamp metric for "no full in 8 days", and a run-too-long alert):
-  backup failed, no success in 30h, no full in 8 days, run
-  longer than expected, pre-flight skipped, metrics missing or hypervisor down,
-  scratch or NAS space low.
-- [ ] **"VM Backups" dashboard** ([vm_backups.json](../container-manager/grafana_dashboards/vm_backups.json)
-  deployed Dec 5; chain age still needs the last-full-timestamp metric):
-  time since last success and status per VM,
-  chain age, duration, size, scratch space.
+- [x] **More backup metrics:** `vm_backup_last_full_success_timestamp_seconds`,
+  `vm_backup_running`, `vm_backup_run_started_timestamp_seconds` and
+  `vm_backup_run_timeout_seconds` per VM. **Done Dec 5; checked with a forced full
+  of `proxy-prod`.**
+- [x] **Alert rules** ([vm_backup.yml](../container-manager/files/prometheus_rules/vm_backup.yml)
+  deployed Dec 5): backup failed, no success in 30h, no full in 8 days, run past
+  its time limit, guest agent down, target unavailable, NAS and scratch space low,
+  hypervisor down and textfile error.
+- [x] **"VM Backups" dashboard** ([vm_backups.json](../container-manager/grafana_dashboards/vm_backups.json)
+  deployed Dec 5): status, time since last success, chain age, running state,
+  duration, size, space and active alerts.
 
 ## Verify before re-enabling
 
@@ -293,7 +312,12 @@ Needs the hypervisor to expose metrics:
     guest still running. Chain is in
     `/mnt/truenas_shares/vm/virtnbdbackup/proxy-prod/2026-W49`.
   - [ ] Failure paths on `proxy-prod`: tiny scratch limit and short max runtime.
-  - [ ] Home Assistant (enable it in `vm_backup_vms`; check the freeze hook).
+  - [x] Home Assistant to the NAS (Dec 7, wrapper with `--force-full`): full of
+    the 80 GB disk in 13 min, verify 12 min (25 min total, 58 GB on the NAS),
+    freeze and thaw succeeded for all 3 filesystems within 1 s, scratch peaked
+    near 65 MB, the UI kept answering HTTP 200 in about 30 ms, no SELinux
+    denials. Incremental 6 s, 135 MB. Enabled in `vm_backup_vms`. Chain is in
+    `/mnt/truenas_shares/vm/virtnbdbackup/home-assistant-prod/2026-W50`.
   - [ ] container-manager.
 - [ ] **Restore test** for each VM from a full backup plus incrementals, onto a
   separate VM or disk, and confirm it boots and the data is intact.
@@ -310,8 +334,8 @@ Needs the hypervisor to expose metrics:
   Nov 9 is noticed in minutes rather than days.
 - [ ] **Confirm Home Assistant's own backups** keep succeeding and are stored in
   all three locations. This has worked since the VM was restarted.
-- [ ] **QEMU guest handling.** A graceful shutdown of the Home Assistant VM did
-  not complete on Nov 29; investigate guest agent and shutdown behavior before
-  relying on it.
+- [x] **QEMU guest handling.** A graceful shutdown of the Home Assistant VM did
+  not complete on Nov 29. With the guest agent installed it now shuts down in
+  about 50 s (retested Dec 7).
 - [ ] **Firewall** for the container-manager host is tracked in the
   [main README](../README.md).
