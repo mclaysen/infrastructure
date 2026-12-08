@@ -49,6 +49,12 @@ public-resources:
           timeout: 5
           unhealthy-interval: 15
           enabled: true
+    auth:
+      sso-enabled: true
+      sso-roles:
+        - Member
+      sso-users:
+        - "{{ email_address }}"
   hass:
     name: Home assistant
     protocol: http
