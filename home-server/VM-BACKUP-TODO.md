@@ -34,6 +34,35 @@ led to it.
   replication tasks, cloud sync jobs, and disk or network errors around 00:30 to
   01:30. `192.168.86.200` also uploaded about 118 GB in an hour to a cloud
   provider on Nov 29; confirm that job is expected and when it runs.
+  **Found Dec 7 in Loki (all times local): the cause is a NIC transmit hang on
+  TrueNAS, not the pool.** The kernel logged `r8169 enp5s0: NETDEV WATCHDOG:
+  transmit queue 0 timed out` at 00:44 and 00:54 on Nov 7 and 00:52 on Nov 9.
+  Every NFS client (`.78`, `.202`, `.198`) then detached and reattached, and
+  TrueNAS's own logs and its 10-minute cron job paused for about 8 to 10
+  minutes. The same message appears on 20 occasions from Nov 1 to Nov 29,
+  including every failed backup night, and never after Nov 29. The Dec 4 to 7
+  test backups did not trigger it. TrueNAS's own `dmesg` (checked Dec 8)
+  confirms the same watchdog times and shows nothing after Nov 29. It also
+  shows link flaps on Nov 17 (down at 03:04, then up and down three times
+  between 03:07:08 and 03:07:29, with flow control rx/tx on the first link-up
+  and off afterwards), which Loki missed because the NIC was down and could not
+  forward syslog; check the cable and the switch port too. TrueNAS cron job 1 (a PhotoPrism `rsync` between two
+  directories on the same pool) runs every 10 minutes all day, so it is not the
+  trigger. The NIC is a Realtek RTL8168h (rev 15) on the in-kernel `r8169`
+  driver; TSO is already off and GSO is forced off. Still to do on TrueNAS: try
+  turning off flow control, EEE, ASPM (`pcie_aspm=off`) and the remaining tx
+  offloads. **Decision Dec 8: buy an Intel I210 single-port gigabit adapter**
+  (in-kernel `igb` driver) and move TrueNAS's `192.168.86.200` address to it.
+  - [x] (bought and installed by Dec 14) Buy a genuine Intel I210-T1 (counterfeits exist; use a reputable
+    seller) with the right bracket for the case, and check for a free PCIe slot.
+  - [x] (Dec 14: in use for network access; NFS from the hypervisor and SNMP recovered after a brief stall at 18:04) Install it, confirm it shows as a new interface, and move the static IP
+    and NFS/SMB/SNMP services to it in the TrueNAS UI (use the network "test
+    changes" rollback). Keep the IP the same so NFS clients, Prometheus and the
+    SNMP targets need no changes.
+  - [ ] Remove the Realtek interface from the config and unplug it, then watch
+    `dmesg` and Loki for `r8169` and link messages for a week or more. Only
+    then re-enable the backup cron job. The Nov 29 upload is not yet
+  explained.
 - [ ] **Keep the cron job disabled** until the new backup is tested. Do not
   merge a change that re-enables it.
 
@@ -321,6 +350,24 @@ Needs the hypervisor to expose metrics:
   - [ ] container-manager.
 - [ ] **Restore test** for each VM from a full backup plus incrementals, onto a
   separate VM or disk, and confirm it boots and the data is intact.
+  - [x] Home Assistant (Dec 13): `virtnbdrestore -i <chain> -o <dir>` replayed the
+    full and the incremental into an 80 GiB qcow2 on `images-bulk` in about 20
+    min (75 GB read from the NAS at up to 110 MB/s, no NFS stall). `qemu-img
+    check` was clean. A throwaway VM with no network and no USB passthrough
+    booted from it: the guest agent answered, the Supervisor, add-ons and Core
+    started, and Core logged only network errors. `PRAGMA integrity_check` on
+    the recorder database was `ok` (1.63 M state rows, newest 23:06:03 on Dec 7,
+    the incremental's start). Test VM, disk and copies were removed afterwards.
+    Notes for a real restore: the backed-up VM config passes three USB devices
+    through (Zigbee/Z-Wave); the restored disk is named `home-assistant.qcow2`,
+    so point the VM definition at it; `SQLite` over `qemu-nbd` is very slow, so
+    copy the database out before checking it.
+  - [x] `proxy-prod` (Dec 14): the `2026-W49` chain (full plus incremental) was
+    restored in 3 min to a 13 GB qcow2; `qemu-img check` clean. A throwaway
+    BIOS VM with no network booted, the guest agent answered after 20 s,
+    `systemctl` reported `running` with no failed units or journal errors, and
+    `nginx -t` passed with the certificates present. Test VM and disk removed.
+  - [ ] container-manager.
 - [ ] Simulate a NAS stall (for example by making the mount unavailable) and
   confirm the guest is unaffected.
 - [ ] Time a full backup of container-manager and an incremental, and confirm
