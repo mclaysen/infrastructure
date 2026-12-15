@@ -149,6 +149,56 @@
         remove_orphans: true
         project_name: mclaysen_website
 
+    - name: Deploy FundaMental Health website
+      when: fundamental_health_stack_enabled | default(false) | bool
+      tags: fundamental_health
+      block:
+        - name: Validate the FundaMental Health settings
+          ansible.builtin.assert:
+            that:
+              - >-
+                (fundamental_health_image | default('')) is
+                match('^ghcr[.]io/fundamentalhealth/fundamental-health-ui(:[0-9a-f]{40}|@sha256:[0-9a-f]{64})$')
+              - fundamental_health_contact_form_enabled is boolean
+              - fundamental_health_recaptcha_key is string
+              - not fundamental_health_contact_form_enabled or fundamental_health_recaptcha_key | trim | length > 0
+              - fundamental_health_site_verification is string
+              - fundamental_health_gtm_id is string
+              - fundamental_health_api_url is string
+              - fundamental_health_api_url == fundamental_health_api_url | trim
+              - "'?' not in fundamental_health_api_url"
+              - "'#' not in fundamental_health_api_url"
+              - (fundamental_health_api_url | urlsplit('scheme')) in ['', 'http', 'https']
+              - >-
+                (fundamental_health_api_url | urlsplit('scheme')) == '' or
+                (fundamental_health_api_url | urlsplit('hostname')) is not none
+              - fundamental_health_port is integer
+              - fundamental_health_port > 0
+              - fundamental_health_port < 65536
+            fail_msg: Set a published image SHA or digest and valid public runtime settings and port.
+
+        - name: Create the FundaMental Health Compose directory
+          ansible.builtin.file:
+            path: /opt/compose/fundamental_health
+            state: directory
+            mode: '0755'
+
+        - name: Create the FundaMental Health Compose file
+          ansible.builtin.template:
+            src: ../stacks/fundamental_health.yml.j2
+            dest: /opt/compose/fundamental_health/compose.yml
+            mode: '0644'
+
+        - name: Pull and run the FundaMental Health image
+          community.docker.docker_compose_v2:
+            project_src: /opt/compose/fundamental_health
+            project_name: fundamental_health
+            pull: always
+            build: never
+            remove_orphans: true
+            wait: true
+            wait_timeout: 60
+
     - name: Deploy cloudflared container
       community.docker.docker_compose_v2:
         project_src: /opt/compose/cloudflared
