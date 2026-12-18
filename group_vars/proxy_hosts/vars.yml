@@ -115,7 +115,10 @@ sites:
     ssl_cert_path: /etc/letsencrypt/live/mclaysen.com/fullchain.pem
     ssl_key_path: /etc/letsencrypt/live/mclaysen.com/privkey.pem
   - app_name: fundamental_health
-    app_domain: http://192.168.86.202:5101
+    app_domain: fundamentalhealthmi.com
+    app_backend: http://192.168.86.202:5101
+    ssl_cert_path: /etc/letsencrypt/live/fundamentalhealthmi.com/fullchain.pem
+    ssl_key_path: /etc/letsencrypt/live/fundamentalhealthmi.com/privkey.pem
   - app_name: website
     app_domain: mclaysen.com
     app_backend: http://192.168.86.202:5001
