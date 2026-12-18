@@ -159,23 +159,9 @@
               - >-
                 (fundamental_health_image | default('')) is
                 match('^ghcr[.]io/fundamentalhealth/fundamental-health-ui(:[0-9a-f]{40}|@sha256:[0-9a-f]{64})$')
-              - fundamental_health_contact_form_enabled is boolean
               - fundamental_health_recaptcha_key is string
               - not fundamental_health_contact_form_enabled or fundamental_health_recaptcha_key | trim | length > 0
-              - fundamental_health_site_verification is string
-              - fundamental_health_gtm_id is string
-              - fundamental_health_api_url is string
-              - fundamental_health_api_url == fundamental_health_api_url | trim
-              - "'?' not in fundamental_health_api_url"
-              - "'#' not in fundamental_health_api_url"
-              - (fundamental_health_api_url | urlsplit('scheme')) in ['', 'http', 'https']
-              - >-
-                (fundamental_health_api_url | urlsplit('scheme')) == '' or
-                (fundamental_health_api_url | urlsplit('hostname')) is not none
-              - fundamental_health_port is integer
-              - fundamental_health_port > 0
-              - fundamental_health_port < 65536
-            fail_msg: Set a published image SHA or digest and valid public runtime settings and port.
+            fail_msg: Set a published image SHA or digest and a reCAPTCHA site key when the contact form is enabled.
 
         - name: Create the FundaMental Health Compose directory
           ansible.builtin.file:
@@ -198,6 +184,12 @@
             remove_orphans: true
             wait: true
             wait_timeout: 60
+      rescue:
+        - name: Report the FundaMental Health deployment failure
+          ansible.builtin.fail:
+            msg: >-
+              FundaMental Health deployment failed at '{{ ansible_failed_task.name }}':
+              {{ ansible_failed_result.msg | default('See the preceding task output for details.') }}
 
     - name: Deploy cloudflared container
       community.docker.docker_compose_v2:

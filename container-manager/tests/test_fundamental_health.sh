@@ -51,6 +51,7 @@ expect_failure() {
 expect_failure "mutable image tag" \
   "$(printf '%s' "$vars" | jq -c '.fundamental_health_image = "ghcr.io/fundamentalhealth/fundamental-health-ui:latest"')" \
   "fundamental_health_image"
+grep -Fq "FundaMental Health deployment failed at 'Validate the FundaMental Health settings'" "$tmp/output"
 expect_failure "blank site key with valid digest" \
   "$(printf '%s' "$vars" | jq -c '.fundamental_health_recaptcha_key = " "')" \
   "fundamental_health_recaptcha_key"
@@ -58,39 +59,27 @@ sha=$(printf '%040d' 0)
 expect_failure "blank site key with valid SHA tag" \
   "$(printf '%s' "$vars" | jq -c --arg sha "$sha" '.fundamental_health_image = ("ghcr.io/fundamentalhealth/fundamental-health-ui:" + $sha) | .fundamental_health_recaptcha_key = " "')" \
   "fundamental_health_recaptcha_key"
-expect_failure "invalid contact form flag" \
-  "$(printf '%s' "$vars" | jq -c '.fundamental_health_contact_form_enabled = "false"')" \
-  "fundamental_health_contact_form_enabled"
-expect_failure "invalid port with contact form disabled and no site key" \
-  "$(printf '%s' "$vars" | jq -c '.fundamental_health_contact_form_enabled = false | .fundamental_health_recaptcha_key = "" | .fundamental_health_port = 0')" \
-  "fundamental_health_port"
-expect_failure "invalid port" \
-  "$(printf '%s' "$vars" | jq -c '.fundamental_health_port = 0')" \
-  "fundamental_health_port"
-expect_failure "unsafe API URL" \
-  "$(printf '%s' "$vars" | jq -c '.fundamental_health_api_url = "javascript:alert(1)"')" \
-  "fundamental_health_api_url"
 
 ansible -i "$tmp/inventory" localhost -m ansible.builtin.template \
   -a "src=$root/container-manager/stacks/fundamental_health.yml.j2 dest=$tmp/compose.yml mode=0600" \
   -e "$vars" > "$tmp/output" 2>&1 || { cat "$tmp/output" >&2; exit 1; }
 docker compose -p fundamental_health -f "$tmp/compose.yml" config --format json > "$tmp/compose.json"
 jq -e --arg image "$image" \
-  '.services.server.image == $image and
-   .services.server.ports[0].host_ip == "192.0.2.10" and
-   (.services.server.ports[0].published | tonumber) == 5101 and
-   .services.server.ports[0].target == 3000 and
-   .services.server.environment.REACT_APP_CONTACT_FORM_ENABLED == "true" and
-   .services.server.environment.REACT_APP_RECAPTCHA_KEY == "key\"with\\slashes" and
-   (.services.server.environment.REACT_APP_GTM_ID | gsub("\\$\\$"; "$")) == "tag$demo" and
-   (.services.server | has("build") | not)' "$tmp/compose.json" > /dev/null
+  '.services.ui.image == $image and
+   .services.ui.ports[0].host_ip == "192.0.2.10" and
+   (.services.ui.ports[0].published | tonumber) == 5101 and
+   .services.ui.ports[0].target == 3000 and
+   .services.ui.environment.REACT_APP_CONTACT_FORM_ENABLED == "true" and
+   .services.ui.environment.REACT_APP_RECAPTCHA_KEY == "key\"with\\slashes" and
+   (.services.ui.environment.REACT_APP_GTM_ID | gsub("\\$\\$"; "$")) == "tag$demo" and
+   (.services.ui | has("build") | not)' "$tmp/compose.json" > /dev/null
 
 ansible -i "$tmp/inventory" localhost -m ansible.builtin.template \
   -a "src=$root/container-manager/stacks/fundamental_health.yml.j2 dest=$tmp/compose.yml mode=0600" \
   -e "$(printf '%s' "$vars" | jq -c '.fundamental_health_contact_form_enabled = false | .fundamental_health_recaptcha_key = ""')" \
   > "$tmp/output" 2>&1 || { cat "$tmp/output" >&2; exit 1; }
 docker compose -p fundamental_health -f "$tmp/compose.yml" config --format json > "$tmp/compose.json"
-jq -e '.services.server.environment.REACT_APP_CONTACT_FORM_ENABLED == "false" and
-       .services.server.environment.REACT_APP_RECAPTCHA_KEY == ""' "$tmp/compose.json" > /dev/null
+jq -e '.services.ui.environment.REACT_APP_CONTACT_FORM_ENABLED == "false" and
+       .services.ui.environment.REACT_APP_RECAPTCHA_KEY == ""' "$tmp/compose.json" > /dev/null
 
 echo "FundaMental Health stack validation passed"

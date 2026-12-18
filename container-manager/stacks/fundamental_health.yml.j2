@@ -1,5 +1,5 @@
 services:
-  server:
+  ui:
     image: "{{ fundamental_health_image }}"
     environment:
       REACT_APP_CONTACT_FORM_ENABLED: {{ (fundamental_health_contact_form_enabled | string | lower) | to_json }}
