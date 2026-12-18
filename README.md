@@ -66,7 +66,8 @@ The website's repository publishes images to GHCR; it does not deploy them.
 The existing container-manager playbook pulls and runs the pinned image, like
 the `mclaysen_website` stack. It does not configure DNS or a reverse proxy.
 
-The stack is disabled by default until the website is ready to deploy. In
+Deployment of the stack is disabled by default; its directory and Compose file
+are still created alongside the other stacks. In
 [group_vars/portainer_managers/vars.yml](group_vars/portainer_managers/vars.yml),
 set `fundamental_health_image` to the full SHA-tagged image or digest from the
 website's CI summary. Runtime settings are visible to browsers; do not put
@@ -81,16 +82,17 @@ public reCAPTCHA site key and a working API.
 
 If GHCR is private, authenticate Docker on the container manager as the user
 running Docker through Ansible's `become` (normally root), with a read-only
-package credential stored outside GitHub Actions. When ready, deploy just this
-stack:
+package credential stored outside GitHub Actions. When ready, enable the stack
+for a combined playbook run:
 
 ```bash
 ansible-playbook container-manager/playbooks/process-containers.yml \
   --limit container-VM --vault-password-file ./.vault_pass \
-  --tags fundamental_health -e fundamental_health_stack_enabled=true
+  -e fundamental_health_stack_enabled=true
 ```
 
-Verify the site on the LAN afterward. Update the pinned image and rerun the
+This run also reconciles the other stacks. Verify the site on the LAN afterward.
+Update the pinned image and rerun the
 playbook to deploy a new version; to roll back, pin the previous image and
 rerun it. Publishing alone does not update the container. This process does not
 automatically test, promote, or roll back releases.

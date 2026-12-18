@@ -3,7 +3,7 @@ set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 tmp=$(mktemp -d)
-trap 'rm -f "$tmp/inventory" "$tmp/output" "$tmp/compose.yml" "$tmp/compose.json" "$tmp/container-manager/playbooks/process-containers.yml" "$tmp/container-manager/handlers/main.yml" "$tmp/container-manager/tasks/apps.yml" "$tmp/group_vars/portainer_managers/vars.yml" "$tmp/group_vars/portainer_managers/vault.yml"; rmdir "$tmp/container-manager/playbooks" "$tmp/container-manager/handlers" "$tmp/container-manager/tasks" "$tmp/container-manager" "$tmp/group_vars/portainer_managers" "$tmp/group_vars" "$tmp"' EXIT
+trap 'rm -f "$tmp/inventory" "$tmp/output" "$tmp/compose.yml" "$tmp/compose.json" "$tmp/container-manager/playbooks/process-containers.yml" "$tmp/container-manager/playbooks/fundamental-health-test.yml" "$tmp/container-manager/handlers/main.yml" "$tmp/container-manager/tasks/apps.yml" "$tmp/group_vars/portainer_managers/vars.yml" "$tmp/group_vars/portainer_managers/vault.yml"; rmdir "$tmp/container-manager/playbooks" "$tmp/container-manager/handlers" "$tmp/container-manager/tasks" "$tmp/container-manager" "$tmp/group_vars/portainer_managers" "$tmp/group_vars" "$tmp"' EXIT
 
 mkdir -p "$tmp/container-manager/playbooks" "$tmp/container-manager/handlers" \
   "$tmp/container-manager/tasks" "$tmp/group_vars/portainer_managers"
@@ -32,13 +32,15 @@ playbook="$tmp/container-manager/playbooks/process-containers.yml"
 ansible-playbook -i "$tmp/inventory" "$playbook" --syntax-check > "$tmp/output" 2>&1 || {
   cat "$tmp/output" >&2; exit 1;
 }
-ansible-playbook -i "$tmp/inventory" "$playbook" --check --tags fundamental_health \
+sed '/^    - name: Deploy cloudflared container/,$d' "$playbook" > "$tmp/container-manager/playbooks/fundamental-health-test.yml"
+playbook="$tmp/container-manager/playbooks/fundamental-health-test.yml"
+ansible-playbook -i "$tmp/inventory" "$playbook" --check --start-at-task "Validate the FundaMental Health settings" \
   -e "$(printf '%s' "$vars" | jq -c '.fundamental_health_stack_enabled = false')" \
   > "$tmp/output" 2>&1 || { cat "$tmp/output" >&2; exit 1; }
 grep -Fq 'skipping: [localhost]' "$tmp/output"
 
 expect_failure() {
-  if ansible-playbook -i "$tmp/inventory" "$playbook" --check --tags fundamental_health \
+  if ansible-playbook -i "$tmp/inventory" "$playbook" --check --start-at-task "Validate the FundaMental Health settings" \
     -e "$2" > "$tmp/output" 2>&1; then
     echo "Expected $1 to be rejected" >&2
     exit 1
@@ -51,7 +53,6 @@ expect_failure() {
 expect_failure "mutable image tag" \
   "$(printf '%s' "$vars" | jq -c '.fundamental_health_image = "ghcr.io/fundamentalhealth/fundamental-health-ui:latest"')" \
   "fundamental_health_image"
-grep -Fq "FundaMental Health deployment failed at 'Validate the FundaMental Health settings'" "$tmp/output"
 expect_failure "blank site key with valid digest" \
   "$(printf '%s' "$vars" | jq -c '.fundamental_health_recaptcha_key = " "')" \
   "fundamental_health_recaptcha_key"

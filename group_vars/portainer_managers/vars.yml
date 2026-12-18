@@ -11,7 +11,7 @@ container_manager_host_ip: 192.168.86.202
 
 # FundaMental Health website
 fundamental_health_stack_enabled: false
-fundamental_health_image: "ghcr.io/fundamentalhealth/fundamental-health-ui@sha256:884e3e0af9d08f1e7c16c0acdf30c7617b6e5729b8ff1c98989e7af2d58cbe04"
+fundamental_health_image: ghcr.io/fundamentalhealth/fundamental-health-ui@sha256:884e3e0af9d08f1e7c16c0acdf30c7617b6e5729b8ff1c98989e7af2d58cbe04
 fundamental_health_port: 5101
 fundamental_health_contact_form_enabled: false
 fundamental_health_recaptcha_key: ""
