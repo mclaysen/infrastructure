@@ -3,11 +3,13 @@ set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 tmp=$(mktemp -d)
-trap 'rm -f "$tmp/inventory" "$tmp/output" "$tmp/compose.yml" "$tmp/compose.json" "$tmp/container-manager/playbooks/process-containers.yml" "$tmp/container-manager/playbooks/fundamental-health-test.yml" "$tmp/container-manager/handlers/main.yml" "$tmp/container-manager/tasks/apps.yml" "$tmp/group_vars/portainer_managers/vars.yml" "$tmp/group_vars/portainer_managers/vault.yml"; rmdir "$tmp/container-manager/playbooks" "$tmp/container-manager/handlers" "$tmp/container-manager/tasks" "$tmp/container-manager" "$tmp/group_vars/portainer_managers" "$tmp/group_vars" "$tmp"' EXIT
+trap 'rm -f "$tmp/inventory" "$tmp/output" "$tmp/compose.yml" "$tmp/compose.json" "$tmp/stack-root/fundamental_health/compose.yml" "$tmp/container-manager/stacks/fundamental_health.yml.j2" "$tmp/container-manager/playbooks/process-containers.yml" "$tmp/container-manager/playbooks/fundamental-health-test.yml" "$tmp/container-manager/playbooks/setup-test.yml" "$tmp/container-manager/handlers/main.yml" "$tmp/container-manager/tasks/apps.yml" "$tmp/group_vars/portainer_managers/vars.yml" "$tmp/group_vars/portainer_managers/vault.yml"; rmdir "$tmp/stack-root/fundamental_health" 2>/dev/null || true; rmdir "$tmp/stack-root" "$tmp/container-manager/stacks" "$tmp/container-manager/playbooks" "$tmp/container-manager/handlers" "$tmp/container-manager/tasks" "$tmp/container-manager" "$tmp/group_vars/portainer_managers" "$tmp/group_vars" "$tmp"' EXIT
 
 mkdir -p "$tmp/container-manager/playbooks" "$tmp/container-manager/handlers" \
-  "$tmp/container-manager/tasks" "$tmp/group_vars/portainer_managers"
+  "$tmp/container-manager/tasks" "$tmp/container-manager/stacks" "$tmp/stack-root" \
+  "$tmp/group_vars/portainer_managers"
 cp "$root/container-manager/playbooks/process-containers.yml" "$tmp/container-manager/playbooks/"
+cp "$root/container-manager/stacks/fundamental_health.yml.j2" "$tmp/container-manager/stacks/"
 printf '[]\n' > "$tmp/container-manager/handlers/main.yml"
 printf '[]\n' > "$tmp/container-manager/tasks/apps.yml"
 printf '{}\n' > "$tmp/group_vars/portainer_managers/vars.yml"
@@ -32,15 +34,35 @@ playbook="$tmp/container-manager/playbooks/process-containers.yml"
 ansible-playbook -i "$tmp/inventory" "$playbook" --syntax-check > "$tmp/output" 2>&1 || {
   cat "$tmp/output" >&2; exit 1;
 }
-sed '/^    - name: Deploy cloudflared container/,$d' "$playbook" > "$tmp/container-manager/playbooks/fundamental-health-test.yml"
-playbook="$tmp/container-manager/playbooks/fundamental-health-test.yml"
-ansible-playbook -i "$tmp/inventory" "$playbook" --check --start-at-task "Validate the FundaMental Health settings" \
+# Run the shared setup with only this stack and paths confined to the temporary directory.
+awk -v stack_root="$tmp/stack-root" '
+  /^    - name: Validate required secrets$/ { exit }
+  /^        - \/opt\/compose\// && $0 !~ /\/fundamental_health$/ { next }
+  /^        - \{src: / && index($0, "fundamental_health.yml.j2") == 0 { next }
+  { gsub("/opt/compose", stack_root); print }
+' "$playbook" > "$tmp/container-manager/playbooks/setup-test.yml"
+ansible-playbook -i "$tmp/inventory" "$tmp/container-manager/playbooks/setup-test.yml" \
   -e "$(printf '%s' "$vars" | jq -c '.fundamental_health_stack_enabled = false')" \
   > "$tmp/output" 2>&1 || { cat "$tmp/output" >&2; exit 1; }
-grep -Fq 'skipping: [localhost]' "$tmp/output"
+test -f "$tmp/stack-root/fundamental_health/compose.yml"
+docker compose -p fundamental_health -f "$tmp/stack-root/fundamental_health/compose.yml" config --format json > "$tmp/compose.json"
+jq -e --arg image "$image" '.services.ui.image == $image' "$tmp/compose.json" > /dev/null
+
+# Isolate the gated tasks so they cannot deploy other stacks during this test.
+awk '
+  /^  tasks:$/ { print; skip = 1; next }
+  /^    - name: Validate the FundaMental Health settings$/ { skip = 0 }
+  /^    - name: Deploy cloudflared container$/ { exit }
+  !skip { print }
+' "$playbook" > "$tmp/container-manager/playbooks/fundamental-health-test.yml"
+playbook="$tmp/container-manager/playbooks/fundamental-health-test.yml"
+ansible-playbook -i "$tmp/inventory" "$playbook" --check \
+  -e "$(printf '%s' "$vars" | jq -c '.fundamental_health_stack_enabled = false')" \
+  > "$tmp/output" 2>&1 || { cat "$tmp/output" >&2; exit 1; }
+grep -Fq 'skipping: [localhost]' "$tmp/output" || { cat "$tmp/output" >&2; exit 1; }
 
 expect_failure() {
-  if ansible-playbook -i "$tmp/inventory" "$playbook" --check --start-at-task "Validate the FundaMental Health settings" \
+  if ansible-playbook -i "$tmp/inventory" "$playbook" --check \
     -e "$2" > "$tmp/output" 2>&1; then
     echo "Expected $1 to be rejected" >&2
     exit 1
