@@ -16,6 +16,7 @@
       loop:
         - /opt/compose
         - /opt/compose/mclaysen_website
+        - /opt/compose/fundamental_health
         - /opt/compose/cloudflared
         - /opt/compose/smarthome
         - /opt/compose/jellyfin
@@ -34,6 +35,7 @@
         mode: '0644'
       loop:
         - {src: ../stacks/mclaysen_website.yml.j2, dest: /opt/compose/mclaysen_website/compose.yml }
+        - {src: ../stacks/fundamental_health.yml.j2, dest: /opt/compose/fundamental_health/compose.yml }
         - {src: ../stacks/cloudflared.yml.j2, dest: /opt/compose/cloudflared/compose.yml }
         - {src: ../stacks/smarthome.yml.j2, dest: /opt/compose/smarthome/compose.yml }
         - {src: ../stacks/jellyfin.yml.j2, dest: /opt/compose/jellyfin/compose.yml }
@@ -148,6 +150,28 @@
         project_src: /opt/compose/mclaysen_website
         remove_orphans: true
         project_name: mclaysen_website
+
+    - name: Validate the FundaMental Health settings
+      when: fundamental_health_stack_enabled | default(false) | bool
+      ansible.builtin.assert:
+        that:
+          - >-
+            (fundamental_health_image | default('')) is
+            match('^ghcr[.]io/fundamentalhealth/fundamental-health-ui(:[0-9a-f]{40}|@sha256:[0-9a-f]{64})$')
+          - fundamental_health_recaptcha_key is string
+          - not fundamental_health_contact_form_enabled or fundamental_health_recaptcha_key | trim | length > 0
+        fail_msg: Set a published image SHA or digest and a reCAPTCHA site key when the contact form is enabled.
+
+    - name: Deploy FundaMental Health website
+      when: fundamental_health_stack_enabled | default(false) | bool
+      community.docker.docker_compose_v2:
+        project_src: /opt/compose/fundamental_health
+        project_name: fundamental_health
+        pull: always
+        build: never
+        remove_orphans: true
+        wait: true
+        wait_timeout: 60
 
     - name: Deploy cloudflared container
       community.docker.docker_compose_v2:

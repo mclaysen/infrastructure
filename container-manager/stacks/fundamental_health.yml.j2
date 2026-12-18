@@ -1,0 +1,12 @@
+services:
+  ui:
+    image: "{{ fundamental_health_image }}"
+    environment:
+      REACT_APP_CONTACT_FORM_ENABLED: {{ (fundamental_health_contact_form_enabled | string | lower) | to_json }}
+      REACT_APP_RECAPTCHA_KEY: {{ fundamental_health_recaptcha_key | replace('$', '$$') | to_json }}
+      REACT_APP_SITE_VERIFICATION: {{ fundamental_health_site_verification | replace('$', '$$') | to_json }}
+      REACT_APP_GTM_ID: {{ fundamental_health_gtm_id | replace('$', '$$') | to_json }}
+      REACT_APP_API_URL: {{ fundamental_health_api_url | replace('$', '$$') | to_json }}
+    ports:
+      - "{{ container_manager_host_ip }}:{{ fundamental_health_port }}:3000"
+    restart: unless-stopped

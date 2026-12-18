@@ -60,6 +60,62 @@ The playbook reconciles multiple stacks. Immich remains gated by default, so
 omit the extra variable only when its deployment should be skipped. Review
 pending configuration changes before running the playbook.
 
+### FundaMental Health website
+
+The website's repository publishes images to GHCR; it does not deploy them.
+The existing container-manager playbook pulls and runs the pinned image, like
+the `mclaysen_website` stack. It does not configure DNS or a reverse proxy.
+
+Deployment of the stack is disabled by default; its directory and Compose file
+are still created alongside the other stacks. In
+[group_vars/portainer_managers/vars.yml](group_vars/portainer_managers/vars.yml),
+set `fundamental_health_image` to the full SHA-tagged image or digest from the
+website's CI summary. Runtime settings are visible to browsers; do not put
+secrets in them.
+The configured LAN port defaults to 5101; verify it is available or change it.
+
+The contact form is disabled by default; the contact details remain visible,
+and no API or reCAPTCHA key is needed. Pin an image that supports
+`REACT_APP_CONTACT_FORM_ENABLED` before deploying this configuration. To enable
+it, set `fundamental_health_contact_form_enabled` to `true` and configure the
+public reCAPTCHA site key and a working API.
+
+If GHCR is private, authenticate Docker on the container manager as the user
+running Docker through Ansible's `become` (normally root), with a read-only
+package credential stored outside GitHub Actions. When ready, enable the stack
+for a combined playbook run:
+
+```bash
+ansible-playbook container-manager/playbooks/process-containers.yml \
+  --limit container-VM --vault-password-file ./.vault_pass \
+  -e fundamental_health_stack_enabled=true
+```
+
+This run also reconciles the other stacks. Verify the site on the LAN afterward.
+Update the pinned image and rerun the
+playbook to deploy a new version; to roll back, pin the previous image and
+rerun it. Publishing alone does not update the container. This process does not
+automatically test, promote, or roll back releases.
+
+For example, substitute the configured LAN address and port:
+
+```bash
+SITE_URL='http://<container-manager-lan-ip>:5101'
+curl --fail --silent --show-error "$SITE_URL/" -o /dev/null
+curl --fail --silent --show-error "$SITE_URL/data/vars.json"
+```
+
+Also open the site in a browser and confirm the contact details remain visible
+and the message form is hidden. These checks do not configure the public proxy
+or DNS.
+
+To check the stack locally without a Docker daemon, install Ansible, Docker
+Compose CLI, and `jq`, then run:
+
+```bash
+sh container-manager/tests/test_fundamental_health.sh
+```
+
 ### SNMP exporter configuration
 
 The files in [container-manager/snmp_exporter](container-manager/snmp_exporter)
