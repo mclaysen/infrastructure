@@ -141,7 +141,7 @@ vm_backup_state_dir: /var/lib/vm-backup
 vm_backup_log_dir: /var/log/vm-backup
 vm_backup_metrics_file: /var/lib/node_exporter/textfile/vm_backup.prom
 vm_backup_keep_chains: 2
-# All three VMs have been tested. The cron job itself is still disabled.
+# All three VMs have been tested.
 vm_backup_vms:
   - name: "{{ reverse_proxy_vm_name }}"
     enabled: true

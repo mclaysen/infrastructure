@@ -52,8 +52,7 @@
     name: VM backup
     user: root
     job: /usr/local/bin/vm_backup.py
+    # After the TrueNAS jobs that start at 00:30. The first run of each ISO week is a
+    # full backup (about 3 h 4 min); see home-server/VM-BACKUP-TODO.md.
     minute: "30"
-    hour: "0"
-    # Disabled until the new backup is tested (see home-server/VM-BACKUP-TODO.md).
-    # Backing up straight to the NAS broke guest disk writes on Nov 9 and Nov 29.
-    disabled: true
+    hour: "1"
