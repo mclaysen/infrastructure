@@ -141,7 +141,7 @@ vm_backup_state_dir: /var/lib/vm-backup
 vm_backup_log_dir: /var/log/vm-backup
 vm_backup_metrics_file: /var/lib/node_exporter/textfile/vm_backup.prom
 vm_backup_keep_chains: 2
-# Only proxy-prod and home-assistant-prod have been tested. Tune and enable the others after their test runs.
+# All three VMs have been tested. The cron job itself is still disabled.
 vm_backup_vms:
   - name: "{{ reverse_proxy_vm_name }}"
     enabled: true
@@ -156,9 +156,9 @@ vm_backup_vms:
     scratch_min_free_gib: 20
     target_min_free_gib: 200
   - name: "{{ container_manager_vm_name }}"
-    enabled: false
-    max_runtime_hours: 8
-    scratch_limit_gib: 40
+    enabled: true
+    max_runtime_hours: 5
+    scratch_limit_gib: 20
     scratch_min_free_gib: 20
     target_min_free_gib: 600
 
