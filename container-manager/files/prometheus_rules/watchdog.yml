@@ -1,0 +1,10 @@
+groups:
+  - name: watchdog
+    rules:
+      # Always firing. Alertmanager sends it to Healthchecks, which alerts when it stops.
+      - alert: Watchdog
+        expr: vector(1)
+        labels:
+          severity: none
+        annotations:
+          summary: Heartbeat that proves Prometheus and Alertmanager are working

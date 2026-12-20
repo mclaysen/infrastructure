@@ -43,6 +43,7 @@ services:
     secrets:
       - alertmanager_smtp_password
       - alertmanager_discord_notifications
+      - alertmanager_heartbeat_url
     networks:
       - monitoring-network
       - protonmail-network
@@ -230,3 +231,5 @@ secrets:
     file: ./alertmanager-smtp-pass.secret
   alertmanager_discord_notifications:
     file: ./alertmanager-discord.secret
+  alertmanager_heartbeat_url:
+    file: ./alertmanager-heartbeat.secret

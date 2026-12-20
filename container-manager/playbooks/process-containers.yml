@@ -138,6 +138,7 @@
       loop:
         - {src: ../stacks/monitoring.alertmanager-smtp-pass.secret.j2, dest: /opt/compose/monitoring/alertmanager-smtp-pass.secret }
         - {src: ../stacks/monitoring.alertmanager-discord.secret.j2, dest: /opt/compose/monitoring/alertmanager-discord.secret }
+        - {src: ../stacks/monitoring.alertmanager-heartbeat.secret.j2, dest: /opt/compose/monitoring/alertmanager-heartbeat.secret }
 
     - name: Create smarthome config directory
       ansible.builtin.file:
