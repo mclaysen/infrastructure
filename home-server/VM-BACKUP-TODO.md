@@ -29,7 +29,7 @@ led to it.
   booted from rescue media, run `xfs_repair -n` on `vda4` (read-only), then
   repair if it reports problems. Do this in a planned downtime.
   **Done Dec 3: `xfs_repair -n` on `vda4` was clean (exit code 0), no repair needed.**
-- [ ] **Look at the NAS.** The host logged NFS stalls (hung tasks) at about
+- [x] **Look at the NAS.** The host logged NFS stalls (hung tasks) at about
   00:48 on Nov 7 and 00:44 on Nov 9. Check TrueNAS for pool scrubs, snapshot or
   replication tasks, cloud sync jobs, and disk or network errors around 00:30 to
   01:30. `192.168.86.200` also uploaded about 118 GB in an hour to a cloud
@@ -60,11 +60,40 @@ led to it.
     changes" rollback). Keep the IP the same so NFS clients, Prometheus and the
     SNMP targets need no changes.
   - [ ] Remove the Realtek interface from the config and unplug it, then watch
-    `dmesg` and Loki for `r8169` and link messages for a week or more. Only
-    then re-enable the backup cron job. The Nov 29 upload is not yet
-  explained.
-- [ ] **Keep the cron job disabled** until the new backup is tested. Do not
-  merge a change that re-enables it.
+    `dmesg` and Loki for `r8169` and link messages for a week or more. (The
+    backup cron job was re-enabled Dec 19, before this week of watching.)
+  - [x] **The Nov 29 upload is explained (Dec 20).** The TrueNAS Cloud Sync
+    task "ApplicationBackup" pushes `/mnt/philbert/application_backup` (which
+    includes `vm/`) to Backblaze B2 in Sync mode every day at 00:00 (the other
+    tasks are two hourly OneDrive tasks and daily "Home", "Media" and "NVR").
+    The old job rewrote whole VM images each night, so the 00:00 sync
+    re-uploaded about 118 GB. Loki shows the cron triggers (`cloudsync.sync` for
+    six tasks).
+  - [x] Adjust for the new backups (Dec 20). The new chains are append-only, so
+    only new files upload: about 2 GB a day, and about 433 GiB after the Monday
+    full (roughly 4 hours at the observed 118 GB per hour).
+    - [x] Moved the "ApplicationBackup" sync to 06:00, after the backup window
+      (the full ends about 04:35).
+    - [x] B2 bucket lifecycle is "Keep only the last version", so pruned chains
+      are removed instead of hidden. The rule runs daily, so it is not
+      immediate. The bucket held about 34 TB (650,079 files) on Dec 20, of
+      which 30.3 TB was the `vm` folder.
+    - [ ] Recheck the B2 `vm` folder size on Dec 22. On Dec 20 it showed 30.3 TB
+      (`archive` 14.1 TB, `current` 12.6 TB), but the NAS copy is only 2.9 TB, so
+      most of it is hidden old versions that the new lifecycle rule should purge
+      within a day or two. Do not delete the B2 folder. A forced re-upload
+      would be 2.9 TB for no gain.
+    - [ ] Once the size settles, decide whether to delete `vm/archive/` (2.3 TB)
+      and `vm/current/` (66 GB) on the NAS. They are leftovers from the old
+      nightly job. Delete on the NAS, not in B2, because Sync mirrors the
+      deletion. Then remove the "Create VM backup current and archive
+      directories" task in `home-server/tasks/mount_vm_share.yml`. Keep
+      `vm/virtnbdbackup/`, the only restorable VM backups.
+    - [ ] Watch the first Monday-full upload (Dec 21: the full ends about 04:35,
+      the sync starts 06:00) and confirm the sync finishes and the bucket size
+      stays flat after pruning.
+- [x] **Keep the cron job disabled** until the new backup is tested. All three
+  VMs were tested and the job was re-enabled on Dec 19.
 
 ## Rework the backup
 
@@ -122,8 +151,10 @@ Goal: a NAS stall or slow write must never reach the guest's disk.
   (`python3 -m unittest discover -s home-server/tests`), configured from
   [vm_backup.json.j2](templates/vm_backup.json.j2). Run only this part with
   `--tags vm_backup`.**
-- [ ] **Alert on failure** (not only logs), and on a backup that has not
-  succeeded within the expected window. See Monitoring and alerting.
+- [x] **Alert on failure** (not only logs), and on a backup that has not
+  succeeded within the expected window. **Done: Alertmanager rules route to
+  email and Discord, and the Watchdog heartbeat goes to Healthchecks.** See
+  Monitoring and alerting.
 
 ### container-manager specifics
 
@@ -280,7 +311,12 @@ Independent of the backup rework, so it can ship first:
   [grafana.yml](../container-manager/playbooks/grafana.yml).**
 - [x] **Send a test alert** (`amtool alert add`) and confirm the email arrives.
   **Done Dec 5: a test alert posted to the API reached Discord and email.**
-- [ ] **Self-host Healthchecks on the VPS.** One `healthchecks/healthchecks`
+- [x] **Self-host Healthchecks on the VPS.** **Deployed Dec 19 (v5.1,
+  `healthchecks/healthchecks`, SQLite on the `healthchecks_data` volume, secret
+  key in the vault); published through the Pangolin blueprint at
+  `healthchecks.mclaysen.com` with SSO, except `/ping/*`. DNS A
+  record added by hand (no wildcard). Superuser, `#heartbeat` webhook
+  integration and the "Home heartbeat" check (5 min period, 10 min grace) done Dec 19.** One `healthchecks/healthchecks`
   container with SQLite on a persistent volume, in a new
   `docker-compose-healthchecks.yml` in `vps-tunnel` deployed by
   [pangolin.yml](../vps-tunnel/tasks/pangolin.yml) like Dozzle and Loki. Pin the
@@ -301,7 +337,7 @@ Independent of the backup rework, so it can ship first:
     to `/ping/` and keep the dashboard private; the UUID is the secret. Check how
     the VPS Traefik dynamic config publishes services first.
   - Nothing watches the VPS itself. Consider an external check on it later.
-- [ ] **Watchdog heartbeat.** An always-firing `Watchdog` alert routed to a
+- [x] **Watchdog heartbeat.** **Done Dec 19: pings reach Healthchecks every ~4 min (rule `watchdog.yml`, route in the Alertmanager template, URL in the vault); stopping Alertmanager gave "Home heartbeat is down" in `#heartbeat` 13 min later (10 min grace after the last ping) and "is up" on restart.** An always-firing `Watchdog` alert routed to a
   `webhook_configs` receiver that pings the Healthchecks URL, so you hear about
   Prometheus, Alertmanager, the Bridge or the container-manager VM being down.
   Test by stopping Alertmanager and confirming the `#heartbeat` notice.
@@ -431,8 +467,13 @@ Needs the hypervisor to expose metrics:
 - [ ] Time a full backup of container-manager and an incremental, and confirm
   the run fits the maintenance window. The full takes about 3 h 4 min and the
   incremental about 75 s. Confirm the window once the schedule is set.
-- [ ] Re-enable the cron job by removing `disabled: true`, and watch the first
-  runs.
+- [x] Re-enable the cron job. **Done Dec 19: `30 1 * * *`, after the TrueNAS
+  jobs that start at 00:30.** The first run (Dec 20, 01:30) succeeded for all
+  three: full backups of proxy-prod and home-assistant-prod (their chains were
+  from W49) and an incremental of container-manager-prod. The first container-manager
+  full is Monday Dec 21 (about 3 h 4 min).
+- [ ] Watch the first runs: Dec 20 (incremental) and Dec 21 (the weekly full), in
+  the "VM Backups" dashboard and the alerts.
 
 ## Related follow-up
 
