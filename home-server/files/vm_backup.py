@@ -32,6 +32,7 @@ LOG = logging.getLogger("vm_backup")
 GIB = 1024**3
 CHAIN_RE = re.compile(r"^\d{4}-W\d{2}(-\d{8}T\d{6})?$")
 LOG_RETENTION_DAYS = 30
+REMOVE_TIMEOUT = 60
 STOP = threading.Event()
 
 
@@ -150,6 +151,12 @@ def run(cmd: list[str], timeout: float) -> CmdResult:
 
 def virsh(cfg: Config, *args: str, timeout: float = 30) -> CmdResult:
     return run([cfg.virsh, "-c", "qemu:///system", *args], timeout)
+
+
+def paused_by_io_error(cfg: Config, name: str) -> bool:
+    """QEMU pauses the guest when the backup's scratch file cannot take a write."""
+    state = virsh(cfg, "domstate", "--reason", name)
+    return state.out.strip().startswith("paused") and "I/O error" in state.out
 
 
 def stop_process(proc: subprocess.Popen, grace: float = 30) -> None:
@@ -279,12 +286,23 @@ def plan_chain(chains: list[str], now: dt.datetime, new_chain: bool) -> tuple[st
     return current, "inc"
 
 
+def remove_chain(path: Path) -> bool:
+    """Delete a chain directory without hanging on a stalled NFS mount.
+
+    Returns False when the removal failed or did not finish in time.
+    """
+    result = run(["rm", "-rf", "--", str(path)], REMOVE_TIMEOUT)
+    if result.rc != 0:
+        LOG.error("could not remove %s: %s", path, result.out.strip())
+    return result.rc == 0
+
+
 def prune_chains(vm_dir: Path, keep: int) -> list[str]:
     chains = list_chains(vm_dir)
     removed = chains[:-keep] if len(chains) > keep else []
     for name in removed:
         LOG.info("removing old chain %s", vm_dir / name)
-        shutil.rmtree(vm_dir / name, ignore_errors=True)
+        remove_chain(vm_dir / name)
     return removed
 
 
@@ -383,6 +401,8 @@ def backup_vm(cfg: Config, vm: VmConfig, vm_state: dict, host: dict,
         free = shutil.disk_usage(scratch).free
         if free < vm.scratch_min_free_bytes:
             return f"scratch filesystem has only {free} bytes free"
+        if paused_by_io_error(cfg, vm.name):
+            return "guest paused by an I/O error (scratch full?)"
         return None
 
     try:
@@ -392,12 +412,18 @@ def backup_vm(cfg: Config, vm: VmConfig, vm_state: dict, host: dict,
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 
+    # Aborting the job does not unpause a guest that QEMU paused on a scratch write error.
+    if paused_by_io_error(cfg, vm.name):
+        LOG.error("%s: guest was paused by an I/O error; resuming it", vm.name)
+        virsh(cfg, "resume", vm.name)
+
     if reason:
         LOG.error("%s: backup failed: %s", vm.name, reason)
         # An aborted run may have left the guest filesystems frozen.
         virsh(cfg, "domfsthaw", vm.name)
-        if level == "full":
-            shutil.rmtree(chain_dir, ignore_errors=True)
+        # A partial chain that is still there would be extended as if it were good.
+        if level == "full" and not remove_chain(chain_dir):
+            outcome.chain_bad = True
         outcome.reason = reason
         return outcome
 

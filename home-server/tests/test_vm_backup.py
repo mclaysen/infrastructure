@@ -22,7 +22,8 @@ FAKE_VIRSH = """#!/bin/bash
 shift 2
 echo "virsh $*" >> "$FAKE_LOG"
 case "$1" in
-  domstate) echo "${FAKE_DOMSTATE:-running}" ;;
+  domstate) if [ -e "$FAKE_LOG.paused" ]; then echo "paused (I/O error)"; else echo "${FAKE_DOMSTATE:-running}"; fi ;;
+  resume) rm -f "$FAKE_LOG.paused" ;;
   domjobinfo) echo "Job type:         ${FAKE_JOB:-None}" ;;
   qemu-agent-command) [ "${FAKE_AGENT:-ok}" = ok ] || exit 1; echo '{"return":{}}' ;;
 esac
@@ -38,6 +39,7 @@ case "${FAKE_MODE:-ok}" in
   fail) mkdir -p "$out"; echo partial > "$out/partial"; exit 1 ;;
   hang) mkdir -p "$out"; exec sleep 30 ;;
   fill) dd if=/dev/urandom of="$scratch/scratch.img" bs=1M count=4 status=none; exec sleep 30 ;;
+  pause) touch "$FAKE_LOG.paused"; exec sleep 30 ;;
   *) mkdir -p "$out"; echo data > "$out/vda.$level.data" ;;
 esac
 """
@@ -183,6 +185,15 @@ class BackupFlow(Base):
         self.assertEqual(vb.list_chains(self.cfg.backup_root / "proxy-prod"), [])
         self.assertFalse((self.cfg.backup_root / "proxy-prod" / "2026-W49").exists())
 
+    def test_partial_chain_that_cannot_be_removed_forces_a_new_chain(self):
+        with mock.patch.dict(os.environ, {"FAKE_MODE": "fail"}), \
+                mock.patch.object(vb, "remove_chain", return_value=False):
+            outcome = self.backup()
+        self.assertFalse(outcome.ok)
+        self.assertTrue(outcome.chain_bad)
+        self.assertTrue(self.state["needs_new_chain"])
+        self.assertEqual(self.backup().chain, "2026-W49-20261204T003000")
+
     def test_failed_verification_marks_the_chain_bad(self):
         with mock.patch.dict(os.environ, {"FAKE_VERIFY": "bad"}):
             outcome = self.backup()
@@ -208,6 +219,19 @@ class BackupFlow(Base):
         self.assertIn("scratch usage", outcome.reason)
         self.assertIn("virsh domjobabort proxy-prod", self.calls())
         self.assertEqual(list(self.cfg.scratch_dir.iterdir()), [])
+
+    def test_guest_paused_by_an_io_error_is_resumed(self):
+        with mock.patch.dict(os.environ, {"FAKE_MODE": "pause"}):
+            outcome = self.backup()
+        self.assertFalse(outcome.ok)
+        self.assertIn("paused by an I/O error", outcome.reason)
+        self.assertIn("virsh domjobabort proxy-prod", self.calls())
+        self.assertIn("virsh resume proxy-prod", self.calls())
+        self.assertFalse(Path(f"{self.fake_log}.paused").exists())
+
+    def test_a_running_guest_is_not_resumed(self):
+        self.backup()
+        self.assertNotIn("virsh resume proxy-prod", self.calls())
 
 
 class Preflight(Base):

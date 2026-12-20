@@ -222,10 +222,24 @@ attached) and the one that failed most often.
   `virsh domjobabort container-manager`, stop the process, remove the scratch
   files, and report failure. A process stuck on a hung NFS write may stay
   unkillable until the NAS returns; aborting the job frees the guest. **Done
-  (unit-tested with fakes); `domjobabort` on a real pull job is still unverified.**
-- [ ] **Test scratch exhaustion** on `proxy-prod` with a tiny scratch directory
-  while writing in the guest, and confirm the guest keeps writing. Upstream does
-  not document what happens when scratch fills, so do not assume it.
+  (unit-tested with fakes); `domjobabort` on a real pull job was verified on
+  Dec 19 (see the failure-path tests below).**
+- [x] **Test scratch exhaustion** on a throwaway copy of `proxy-prod` (restored
+  from the NAS chain, no network), with the scratch on a 64 MiB tmpfs. Dec 19
+  results, which settle what upstream does not document:
+  - When scratch really fills, QEMU **pauses the whole guest** with
+    `paused (I/O error)`; guest writes are not failed. The backup job keeps
+    streaming from the NAS, and `domjobabort` ends the job but **leaves the
+    guest paused**. `virsh resume` brings it back intact: the guest's 3 GB
+    write finished with no I/O errors in its kernel log.
+  - The wrapper now also treats a guest paused by an I/O error as an abort
+    reason and resumes it after every run. This is unit-tested.
+  - Pre-flight needs scratch free space above the limit, so in normal use the
+    cap fires first: with a 20 MiB cap the guest's writes put 206 MB in scratch
+    within a poll, the job was aborted at that point, and the guest kept running.
+    Because a busy guest can fill scratch in seconds to minutes, keep
+    `scratch_min_free_gib` well above `scratch_limit_gib` and nothing else
+    writing to that filesystem.
 - [x] **Verify each chain** with `virtnbdrestore -i <dir> -o verify` (checksums)
   and `-o dump` (metadata) before deleting the previous chain. **Done: each new
   full is verified with `-o verify` before the old chain can be pruned.**
@@ -331,7 +345,7 @@ Needs the hypervisor to expose metrics:
 
 ## Verify before re-enabling
 
-- [ ] Test on `proxy-prod` first, then Home Assistant, then container-manager.
+- [x] Test on `proxy-prod` first, then Home Assistant, then container-manager.
   - [x] `proxy-prod` to a local directory (Dec 4): full backup 6.3 min, 12.9 GB,
     freeze about 1 s, verified; incremental 23 MB; no SELinux denials; restore
     of the chain mounted read-only and read fine. `e2fsck -n` shows only
@@ -340,15 +354,29 @@ Needs the hypervisor to expose metrics:
     verify, incremental 20 MB in 3 s, freeze under 1 s, no new NFS messages,
     guest still running. Chain is in
     `/mnt/truenas_shares/vm/virtnbdbackup/proxy-prod/2026-W49`.
-  - [ ] Failure paths on `proxy-prod`: tiny scratch limit and short max runtime.
+  - [x] Failure paths (Dec 19, on a throwaway copy of `proxy-prod`): a 20 s max
+    runtime aborted the job through `domjobabort` after 20 s, the guest was
+    thawed, the partial chain and scratch were removed, no process was left, and
+    the next full backup succeeded (12.96 GB, verified) even though libvirt kept
+    the aborted run's checkpoint. A 20 MiB scratch limit with the guest writing
+    3 GB aborted the same way and the guest finished its writes. The guest agent
+    did not answer for about 8 s around an abort until the thaw.
   - [x] Home Assistant to the NAS (Dec 7, wrapper with `--force-full`): full of
     the 80 GB disk in 13 min, verify 12 min (25 min total, 58 GB on the NAS),
     freeze and thaw succeeded for all 3 filesystems within 1 s, scratch peaked
     near 65 MB, the UI kept answering HTTP 200 in about 30 ms, no SELinux
     denials. Incremental 6 s, 135 MB. Enabled in `vm_backup_vms`. Chain is in
     `/mnt/truenas_shares/vm/virtnbdbackup/home-assistant-prod/2026-W50`.
-  - [ ] container-manager.
-- [ ] **Restore test** for each VM from a full backup plus incrementals, onto a
+  - [x] container-manager full to the NAS (Dec 18, wrapper with `--force-full`,
+    over the new Intel NIC): 433 GiB (465 GB) in 1 h 40 min (about 77 MB/s) plus
+    1 h 24 min verify, 3 h 4 min in total. Freeze and thaw of 2 filesystems
+    within 1 s, scratch peaked near 130 MB, Grafana kept answering HTTP 200 in
+    about 10 ms, no NFS "not responding" messages, no SELinux denials. Chain is
+    in `/mnt/truenas_shares/vm/virtnbdbackup/container-manager-prod/2026-W51`.
+    Incremental (Dec 19, about 19 h later): 75 s, 2.0 GB, freeze and thaw
+    within 1 s, scratch empty afterwards, no NFS messages. Still to do: tune the
+    limits and enable it in `vm_backup_vms`.
+- [x] **Restore test** for each VM from a full backup plus incrementals, onto a
   separate VM or disk, and confirm it boots and the data is intact.
   - [x] Home Assistant (Dec 13): `virtnbdrestore -i <chain> -o <dir>` replayed the
     full and the incremental into an 80 GiB qcow2 on `images-bulk` in about 20
@@ -367,11 +395,42 @@ Needs the hypervisor to expose metrics:
     BIOS VM with no network booted, the guest agent answered after 20 s,
     `systemctl` reported `running` with no failed units or journal errors, and
     `nginx -t` passed with the certificates present. Test VM and disk removed.
-  - [ ] container-manager.
-- [ ] Simulate a NAS stall (for example by making the mount unavailable) and
-  confirm the guest is unaffected.
+  - [x] container-manager (Dec 19): a full restore needs about 433 GiB and no
+    hypervisor volume has that free, so the chain (full plus incremental) was
+    mapped with `virtnbdmap -n -f vda.full.data,vda.inc.virtnbdbackup.1.data`
+    (it refuses `-r` with incrementals and keeps writes in a copy-on-write
+    layer) in about 2 min as `/dev/nbd0`. The partition table and 4 partitions
+    were intact; the root XFS mounted, `/var/log/messages` ended at the
+    incremental's start (19:38:48), so the incremental was applied; the Grafana
+    database passed `integrity_check` (16 dashboards). `xfs_repair -n` of the
+    unreplayed image showed only disconnected inodes (the dirty log from the
+    frozen snapshot); after mounting once to replay the log it was clean. Not
+    tested: booting the VM, and a full `virtnbdrestore` of this size. The
+    mapping and mount were removed afterwards.
+- [x] Simulate a NAS stall (for example by making the mount unavailable) and
+  confirm the guest is unaffected. Done Dec 19 on a throwaway VM: an `nft` rule
+  dropped TCP 2049 to the NAS 30 s into a full backup (hard mount, 90 s max
+  runtime), while the guest wrote 20 MB with `fdatasync` every second.
+  - The guest was unaffected: the longest write took 1.4 s over about 200 s, and
+    the guest agent kept answering. Blocking the NFS mount alone, with no backup
+    running, had no effect either. One earlier run showed 8 to 32 s write gaps
+    that did not reappear in two instrumented reruns, so they are unexplained.
+  - The watchdog aborted the job at the max runtime. The `virtnbdbackup` process
+    stays in D state until the NAS returns (`kill -9` does nothing), and the
+    wrapper logs it as unkillable and moves on. Scratch was cleared and the
+    guest thawed.
+  - Found and fixed: the wrapper hung in `shutil.rmtree` of the partial chain on
+    the stalled mount, so the failure was never recorded, the lock stayed held
+    and `vm_backup_running` stayed 1 until the NAS returned. Chains are now
+    removed with a bounded `rm -rf` (60 s); if it does not finish the chain is
+    marked bad so the next run starts a new chain. Retested: the wrapper ended
+    about 3 min after the block with `last_status 0`, reason "timed out", and
+    `needs_new_chain` set.
+  - A stalled NAS inflates the hypervisor load average (D-state tasks) without
+    CPU load, so do not alert on load for this.
 - [ ] Time a full backup of container-manager and an incremental, and confirm
-  the run fits the maintenance window.
+  the run fits the maintenance window. The full takes about 3 h 4 min and the
+  incremental about 75 s. Confirm the window once the schedule is set.
 - [ ] Re-enable the cron job by removing `disabled: true`, and watch the first
   runs.
 
