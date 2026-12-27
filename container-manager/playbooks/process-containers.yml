@@ -468,7 +468,6 @@
         - "{{ immich_upload_location }}"
         - "{{ immich_upload_location }}/library"
         - "{{ immich_db_data_location }}"
-        - "{{ immich_db_data_location }}/base"
       register: immich_data_directories
 
     - name: Require existing Immich library and PostgreSQL data
