@@ -26,8 +26,8 @@ mountpoint -q "${BACKUP_MOUNT}"
 # Always bring Dawarich back up, even if dumping or backing up fails.
 onExit() {
     if [ "$CONTAINERS_STOPPED" = true ]; then
-        docker start dawarich_app dawarich_sidekiq >/dev/null 2>&1
-        log "Dawarich app and Sidekiq started"
+        docker start dawarich_app
+        log "Dawarich app started"
     fi
 
     #append the log file to the backup mount for later inspection
@@ -38,8 +38,8 @@ onExit() {
 }
 trap onExit EXIT
 
-log "Stopping Dawarich Sidekiq and app"
-docker stop dawarich_sidekiq dawarich_app
+log "Stopping Dawarich app"
+docker stop -t 60 dawarich_app
 #noting that containers may not have actually stopped, but we will assume they did for the purposes of this backup script
 CONTAINERS_STOPPED=true
 

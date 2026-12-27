@@ -60,6 +60,34 @@ The playbook reconciles multiple stacks. Immich remains gated by default, so
 omit the extra variable only when its deployment should be skipped. Review
 pending configuration changes before running the playbook.
 
+### Dawarich embedded background jobs
+
+Dawarich 1.26.4 runs background jobs inside `dawarich_app`; it no longer
+uses a separate Sidekiq container. Before upgrading from 1.15.3, verify
+restorable backups of PostgreSQL and the Dawarich uploads/storage volumes.
+The scheduled Dawarich backup only backs up a database dump, not the volumes.
+Back up the Redis data in `dawarich_dawarich_shared` immediately before
+upgrading Redis 7.4 to 8. A Redis snapshot is point-in-time; restoring it
+discards later queue changes, and Redis 7 may not read data saved by Redis 8.
+Upstream's [upgrade notes](https://github.com/Freika/dawarich/releases) describe
+irreversible migrations and background data updates; stopping Sidekiq before
+the upgrade prevents old workers from running during migrations.
+
+The old backup script still references the removed container; it can fail
+after stopping the app without restarting it. Deploy the updated script
+before the next scheduled backup:
+
+```bash
+ansible-playbook container-manager.yml --tags backups \
+  --limit container-VM --vault-password-file ./.vault_pass
+```
+
+Deploy the stack using the combined playbook above. Both playbooks manage other
+resources too; review their changes before running them. Afterward, check the
+app logs for successful migrations and embedded Sidekiq startup, and verify
+that queued jobs are processing. The app health check alone does not verify
+background job processing.
+
 ### FundaMental Health website
 
 The website's repository publishes images to GHCR; it does not deploy them.
